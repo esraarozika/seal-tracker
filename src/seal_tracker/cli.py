@@ -6,10 +6,16 @@ import argparse
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from seal_tracker.config import BackboneConfig, TrainConfig
 
 SubcommandHandler = Callable[[argparse.Namespace], int]
+
+if TYPE_CHECKING:
+    SubParsers = argparse._SubParsersAction[argparse.ArgumentParser]
+else:
+    SubParsers = Any
 
 
 def _unimplemented_handler(command: str) -> SubcommandHandler:
@@ -20,9 +26,7 @@ def _unimplemented_handler(command: str) -> SubcommandHandler:
     return _handle
 
 
-def register_extract_frames_subcommand(
-    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
-) -> None:
+def register_extract_frames_subcommand(subparsers: SubParsers) -> None:
     """Register the `extract-frames` CLI subcommand."""
     parser = subparsers.add_parser(
         "extract-frames",
@@ -31,9 +35,10 @@ def register_extract_frames_subcommand(
     parser.add_argument(
         "--videos",
         nargs="+",
+        action="extend",
         type=Path,
         required=True,
-        help="One or more input MP4 video paths.",
+        help="One or more input MP4 video paths (may be repeated).",
     )
     parser.add_argument(
         "--num-frames",
@@ -50,9 +55,7 @@ def register_extract_frames_subcommand(
     parser.set_defaults(handler=_unimplemented_handler("extract-frames"))
 
 
-def register_annotate_subcommand(
-    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
-) -> None:
+def register_annotate_subcommand(subparsers: SubParsers) -> None:
     """Register the `annotate` CLI subcommand."""
     parser = subparsers.add_parser(
         "annotate",
@@ -73,9 +76,7 @@ def register_annotate_subcommand(
     parser.set_defaults(handler=_unimplemented_handler("annotate"))
 
 
-def register_train_subcommand(
-    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
-) -> None:
+def register_train_subcommand(subparsers: SubParsers) -> None:
     """Register the `train` CLI subcommand."""
     backbone_defaults = BackboneConfig()
     train_defaults = TrainConfig()
@@ -135,9 +136,7 @@ def register_train_subcommand(
     parser.set_defaults(handler=_unimplemented_handler("train"))
 
 
-def register_predict_subcommand(
-    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
-) -> None:
+def register_predict_subcommand(subparsers: SubParsers) -> None:
     """Register the `predict` CLI subcommand."""
     parser = subparsers.add_parser(
         "predict",
@@ -151,9 +150,10 @@ def register_predict_subcommand(
     )
     parser.add_argument(
         "--exclude",
-        nargs="*",
-        default=[],
-        help="Filenames to exclude when --input is a directory.",
+        nargs="+",
+        action="extend",
+        default=None,
+        help="Filenames to exclude when --input is a directory (may be repeated).",
     )
     parser.add_argument(
         "--checkpoint",

@@ -2,11 +2,19 @@
 
 import subprocess
 import sys
+import typing
 from pathlib import Path
 
 import pytest
 
-from seal_tracker.cli import build_parser, main
+from seal_tracker.cli import (
+    build_parser,
+    main,
+    register_annotate_subcommand,
+    register_extract_frames_subcommand,
+    register_predict_subcommand,
+    register_train_subcommand,
+)
 from seal_tracker.config import BackboneConfig, TrainConfig
 
 
@@ -62,6 +70,28 @@ def test_extract_frames_parses_paths_with_spaces_and_mixed_case() -> None:
     assert args.out == Path("data/frames/")
 
 
+def test_extract_frames_accumulates_repeated_videos_flags() -> None:
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "extract-frames",
+            "--videos",
+            "Seal-Vid/00272 gerade.mp4",
+            "--videos",
+            "Seal-Vid/DJI_0059.MP4",
+            "Seal-Vid/DJI_0997.MP4",
+            "--out",
+            "data/frames/",
+        ]
+    )
+
+    assert args.videos == [
+        Path("Seal-Vid/00272 gerade.mp4"),
+        Path("Seal-Vid/DJI_0059.MP4"),
+        Path("Seal-Vid/DJI_0997.MP4"),
+    ]
+
+
 def test_annotate_parses_frames_dir_and_output_json() -> None:
     parser = build_parser()
     args = parser.parse_args(
@@ -101,6 +131,7 @@ def test_train_uses_default_dinov3_backbone_and_train_hyperparams() -> None:
     assert args.epochs == TrainConfig().epochs
     assert args.batch_size == TrainConfig().batch_size
     assert args.lr == pytest.approx(TrainConfig().learning_rate)
+    assert args.cache_dir == Path(TrainConfig().cache_dir)
 
 
 def test_predict_parses_directory_and_exclude_filenames_with_spaces() -> None:
@@ -129,17 +160,100 @@ def test_predict_parses_directory_and_exclude_filenames_with_spaces() -> None:
     assert args.backbone is None
 
 
-def test_unimplemented_subcommand_reports_clear_error(capsys: pytest.CaptureFixture[str]) -> None:
-    exit_code = main(
+def test_predict_accumulates_repeated_exclude_flags_and_avoids_mutable_default() -> None:
+    parser = build_parser()
+
+    omitted = parser.parse_args(
         [
-            "annotate",
-            "--frames-dir",
-            "data/frames/",
+            "predict",
+            "--input",
+            "Seal-Vid/",
+            "--checkpoint",
+            "artifacts/heads.pt",
             "--out",
-            "data/annotations/train_annotations.json",
+            "data/outputs/",
         ]
     )
+    assert omitted.exclude is None
+
+    repeated = parser.parse_args(
+        [
+            "predict",
+            "--input",
+            "Seal-Vid/",
+            "--exclude",
+            "00272 gerade.mp4",
+            "--exclude",
+            "DJI_0059.MP4",
+            "DJI_0997.MP4",
+            "--checkpoint",
+            "artifacts/heads.pt",
+            "--out",
+            "data/outputs/",
+        ]
+    )
+    assert repeated.exclude == ["00272 gerade.mp4", "DJI_0059.MP4", "DJI_0997.MP4"]
+
+
+@pytest.mark.parametrize(
+    "registrar",
+    [
+        register_extract_frames_subcommand,
+        register_annotate_subcommand,
+        register_train_subcommand,
+        register_predict_subcommand,
+    ],
+)
+def test_subcommand_registrars_support_runtime_type_hint_resolution(registrar: object) -> None:
+    hints = typing.get_type_hints(registrar)  # type: ignore[arg-type]
+    assert "subparsers" in hints
+
+
+@pytest.mark.parametrize(
+    ("command", "argv"),
+    [
+        (
+            "extract-frames",
+            ["extract-frames", "--videos", "a.mp4", "--out", "data/frames/"],
+        ),
+        (
+            "annotate",
+            ["annotate", "--frames-dir", "data/frames/", "--out", "data/annotations.json"],
+        ),
+        (
+            "train",
+            [
+                "train",
+                "--frames-dir",
+                "data/frames/",
+                "--annotations",
+                "data/annotations.json",
+                "--out",
+                "artifacts/heads.pt",
+            ],
+        ),
+        (
+            "predict",
+            [
+                "predict",
+                "--input",
+                "Seal-Vid/",
+                "--checkpoint",
+                "artifacts/heads.pt",
+                "--out",
+                "data/outputs/",
+            ],
+        ),
+    ],
+)
+def test_unimplemented_subcommand_reports_clear_error(
+    command: str,
+    argv: list[str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    exit_code = main(argv)
 
     captured = capsys.readouterr()
     assert exit_code == 1
+    assert command in captured.err
     assert "not implemented" in captured.err.lower()
