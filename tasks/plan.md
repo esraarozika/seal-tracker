@@ -59,12 +59,12 @@ Detailed task specifications (acceptance criteria, verification commands, depend
 ### Phase 2: Annotation Workflow & Overlay Renderer
 - [x] Task 3: Define annotation JSON schema with validation
 - [x] Task 4: Build interactive polygon-keypoint annotation UI
-- [ ] Task 5: Implement semi-transparent mask overlay renderer
+- [x] Task 5: Implement semi-transparent mask overlay renderer
 
 ### Checkpoint 2: Labeling & Visual Rendering Ready
-- [ ] `uv run pytest tests/ -v` and `uv run ruff check src/ tests/` pass
-- [ ] Sample frames annotated via `annotate` validate cleanly and render with semi-transparent mask + outline + RGB dots only + legend
-- [ ] Human can begin annotating the ~100 frames locally in parallel with Phases 3–4
+- [x] `uv run pytest tests/ -v` and `uv run ruff check src/ tests/` pass
+- [x] Sample frames annotated via `annotate` validate cleanly and render with semi-transparent mask + outline + RGB dots only + legend
+- [x] Human can begin annotating the ~100 frames locally in parallel with Phases 3–4
 
 ### Phase 3: Frozen DINOv3 Backbone & Connected Two-Head Architecture
 - [ ] Task 6: Implement connected two-head PyTorch architecture

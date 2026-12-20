@@ -123,14 +123,14 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 **Description:** Implement `render.py` to draw Annolid Fig. 31-inspired seal overlays on top of original video frames: one consistent semi-transparent mask color (`COLOR_MASK_BGR`, `MASK_ALPHA = 0.35`) with a crisp solid contour border around every seal, body-part dots only on top (`red` head, `green` tail, `blue` visible flippers — strictly no connecting lines), and a small readable color legend box on every frame.
 
 **Acceptance criteria:**
-- [ ] `render_frame(frame_bgr, detections, config)` returns a copy of the frame at the exact input `(H, W)` with alpha-blended single-color mask fill (underlying background pixels remain visibly blended rather than opaque) and crisp full-opacity contour outlines per seal.
-- [ ] Draws solid colored dots (with subtle contrast ring for visibility) for `head` (Red), `tail` (Green), and each visible `flipper` (Blue), handles `None` head/tail or empty flippers cleanly, and draws **zero** connecting/skeleton lines.
-- [ ] Renders a compact, legible color legend box (`Seal`, `Head`, `Tail`, `Flipper`) on every frame—including frames with 0 detections—scaling gracefully across non-720p and portrait aspect ratios without clipping out of bounds.
+- [x] `render_frame(frame_bgr, detections, config)` returns a copy of the frame at the exact input `(H, W)` with alpha-blended single-color mask fill (underlying background pixels remain visibly blended rather than opaque) and crisp full-opacity contour outlines per seal.
+- [x] Draws solid colored dots (with subtle contrast ring for visibility) for `head` (Red), `tail` (Green), and each visible `flipper` (Blue), handles `None` head/tail or empty flippers cleanly, and draws **zero** connecting/skeleton lines.
+- [x] Renders a compact, legible color legend box (`Seal`, `Head`, `Tail`, `Flipper`) on every frame—including frames with 0 detections—scaling gracefully across non-720p and portrait aspect ratios without clipping out of bounds.
 
 **Verification:**
-- [ ] Tests pass: `uv run pytest tests/test_render.py -v`
-- [ ] Build succeeds: `uv run ruff check src/ tests/`
-- [ ] Manual check: Render a sample frame from `data/frames/` with synthetic or hand-labeled `SealDetection`s and visually inspect the PNG for mask translucency, crisp outline, dots only, and legend clarity
+- [x] Tests pass: `uv run pytest tests/test_render.py -v`
+- [x] Build succeeds: `uv run ruff check src/ tests/`
+- [x] Manual check: Render a sample frame from `data/frames/` with synthetic or hand-labeled `SealDetection`s and visually inspect the PNG for mask translucency, crisp outline, dots only, and legend clarity
 
 **Dependencies:** Task 1
 
@@ -143,9 +143,9 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 ---
 
 ## Checkpoint 2: After Tasks 3-5
-- [ ] `uv run pytest tests/ -v` and `uv run ruff check src/ tests/` pass
-- [ ] End-to-end labeling + preview check works on real extracted frames from `Seal-Vid/`
-- [ ] Review with human: human can begin labeling the ~100 frames into `data/annotations/train_annotations.json` while Phases 3–4 are built
+- [x] `uv run pytest tests/ -v` and `uv run ruff check src/ tests/` pass
+- [x] End-to-end labeling + preview check works on real extracted frames from `Seal-Vid/`
+- [x] Review with human: human can begin labeling the ~100 frames into `data/annotations/train_annotations.json` while Phases 3–4 are built
 
 ---
 
