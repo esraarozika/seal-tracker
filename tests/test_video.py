@@ -238,3 +238,59 @@ def test_extract_frames_manifest_records_actual_extracted_count_when_stream_trun
     assert manifest["total_frames"] == len(records)
     assert manifest["videos"][0]["extracted_frames"] == len(records)
 
+
+def test_open_video_writer_falls_back_to_next_codec_and_raises_when_all_fail(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempted_fourccs: list[int] = []
+    released_count = 0
+
+    class _FakeWriter:
+        def __init__(self, opened: bool) -> None:
+            self._opened = opened
+
+        def isOpened(self) -> bool:
+            return self._opened
+
+        def release(self) -> None:
+            nonlocal released_count
+            released_count += 1
+
+    mp4v_fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+
+    def _fallback_writer(_path: str, fourcc: int, _fps: float, _size: tuple[int, int]) -> object:
+        attempted_fourccs.append(fourcc)
+        return _FakeWriter(opened=(fourcc == mp4v_fourcc))
+
+    monkeypatch.setattr(cv2, "VideoWriter", _fallback_writer)
+
+    writer = open_video_writer(
+        tmp_path / "fallback.mp4",
+        width=320,
+        height=180,
+        fps=24.0,
+        codecs=("avc1", "mp4v"),
+    )
+    assert writer.isOpened()
+    assert attempted_fourccs == [cv2.VideoWriter_fourcc(*"avc1"), mp4v_fourcc]
+    assert released_count == 1  # first failed writer was cleanly released
+
+    # When every codec fails to open, raise RuntimeError and release all attempts
+    attempted_fourccs.clear()
+    released_count = 0
+    monkeypatch.setattr(
+        cv2,
+        "VideoWriter",
+        lambda *_args, **_kwargs: _FakeWriter(opened=False),
+    )
+    with pytest.raises(RuntimeError, match="avc1.*mp4v"):
+        open_video_writer(
+            tmp_path / "fail.mp4",
+            width=320,
+            height=180,
+            fps=24.0,
+            codecs=("avc1", "mp4v"),
+        )
+    assert released_count == 2
+
