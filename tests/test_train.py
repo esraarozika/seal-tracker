@@ -231,17 +231,49 @@ def test_train_heads_decreases_loss_keeps_backbone_frozen_and_saves_checkpoint(
     assert len(result.history) == 12
     assert result.history[-1]["train_loss"] < result.history[0]["train_loss"]
     assert "val_loss" in result.history[0]
+    min_val_loss = min(entry["val_loss"] for entry in result.history)
+    assert result.best_loss == pytest.approx(min_val_loss)
+    assert result.history[result.best_epoch - 1]["val_loss"] == pytest.approx(result.best_loss)
+    assert result.best_loss < result.history[0]["val_loss"]
 
     # Backbone stayed strictly frozen with exact zero parameter drift
     for name, param in backbone.named_parameters():
         assert param.requires_grad is False
         assert torch.equal(param, initial_backbone_weights[name])
 
-    # Checkpoint reloads cleanly with expected metadata
+    # Checkpoint reloads cleanly with expected metadata and trained weights
     reloaded, meta = load_checkpoint(ckpt_path, map_location="cpu")
     assert reloaded.in_channels == 32
     assert reloaded.config == head_cfg
     assert meta["backbone_model_id"] == "dummy/dinov3-tiny"
+    assert meta["extra"]["best_epoch"] == result.best_epoch
+    assert meta["extra"]["best_loss"] == pytest.approx(result.best_loss)
+
+    # Confirm the saved checkpoint actually contains the trained best weights (not epoch-0 init)
+    sample_img = cv2.imread(str(frames_dir / "0000_clip.png"), cv2.IMREAD_COLOR)
+    assert sample_img is not None
+    reloaded.eval()
+    with torch.no_grad():
+        feats = backbone.extract_patch_features([sample_img])
+        preds = reloaded(feats)
+        hp, wp = int(feats.shape[2]), int(feats.shape[3])
+        from seal_tracker.annotate import load_annotations
+
+        first_ann = load_annotations(ann_path).frames[0]
+        m_t, k_t, v_t = build_frame_targets(
+            first_ann,
+            out_hw=(hp * head_cfg.upsample_factor, wp * head_cfg.upsample_factor),
+            heatmap_sigma=train_cfg.heatmap_sigma,
+        )
+        reloaded_loss, _, _ = compute_joint_loss(
+            preds.mask_logits,
+            preds.keypoint_logits,
+            m_t.unsqueeze(0),
+            k_t.unsqueeze(0),
+            v_t.unsqueeze(0),
+            train_cfg,
+        )
+    assert float(reloaded_loss) < result.history[0]["train_loss"]
 
 
 def test_cli_train_wires_arguments_and_invokes_training(
@@ -303,3 +335,127 @@ def test_cli_train_wires_arguments_and_invokes_training(
     assert code == 0
     assert ckpt_path.is_file()
     assert captured["out_path"] == ckpt_path
+
+
+def test_compute_joint_loss_ignores_masked_occluded_keypoint_regions() -> None:
+    mask_logits = torch.zeros(1, 1, 16, 16)
+    mask_target = torch.zeros(1, 1, 16, 16)
+    kp_target = torch.zeros(1, 3, 16, 16)
+    kp_target[0, 0, 4, 4] = 1.0
+
+    # Region [10:14, 10:14] on head channel is occluded (valid == 0)
+    valid_mask = torch.ones(1, 3, 16, 16)
+    valid_mask[0, 0, 10:14, 10:14] = 0.0
+
+    kp_logits_a = torch.zeros(1, 3, 16, 16, requires_grad=True)
+    kp_logits_b = torch.zeros(1, 3, 16, 16)
+    kp_logits_b[0, 0, 10:14, 10:14] = 50.0  # Extreme activation inside occluded region
+    kp_logits_b.requires_grad_(True)
+
+    cfg = TrainConfig()
+    _, _, kp_loss_a = compute_joint_loss(
+        mask_logits, kp_logits_a, mask_target, kp_target, valid_mask, cfg
+    )
+    kp_loss_a.backward()
+    _, _, kp_loss_b = compute_joint_loss(
+        mask_logits, kp_logits_b, mask_target, kp_target, valid_mask, cfg
+    )
+    kp_loss_b.backward()
+
+    assert float(kp_loss_a) == pytest.approx(float(kp_loss_b))
+    assert kp_logits_b.grad is not None
+    assert float(kp_logits_b.grad[0, 0, 10:14, 10:14].abs().max()) == 0.0
+
+
+def test_train_heads_caches_bfloat16_without_fp16_overflow_and_handles_mixed_resolutions(
+    tmp_path: Path,
+) -> None:
+    frames_dir = tmp_path / "mixed_frames"
+    frames_dir.mkdir(parents=True)
+    frame_anns: list[FrameAnnotation] = []
+    specs = [
+        ("0000_land.png", 160, 96),
+        ("0001_port.png", 96, 160),
+        ("0002_land.png", 160, 96),
+        ("0003_port.png", 96, 160),
+    ]
+    for name, width, height in specs:
+        img = np.full((height, width, 3), 90, dtype=np.uint8)
+        assert cv2.imwrite(str(frames_dir / name), img)
+        frame_anns.append(
+            FrameAnnotation(
+                frame=name,
+                width=width,
+                height=height,
+                seals=(
+                    SealAnnotation(
+                        polygon=((16, 16), (64, 16), (64, 64), (16, 64)),
+                        head=(24, 32),
+                        tail=(56, 48),
+                        flippers=(),
+                    ),
+                ),
+            )
+        )
+
+    ann_path = tmp_path / "mixed_annotations.json"
+    save_annotations(AnnotationDataset(frames=tuple(frame_anns)), ann_path)
+
+    class _HighMagnitudeBackbone(nn.Module):
+        """Emits finite bfloat16-range activations (>65504) that overflow float16 to inf."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.config = SimpleNamespace(
+                hidden_size=16,
+                patch_size=16,
+                num_register_tokens=0,
+            )
+            self.dummy_param = nn.Parameter(torch.zeros(1))
+
+        def forward(self, pixel_values: torch.Tensor) -> SimpleNamespace:
+            bsz, _, h, w = pixel_values.shape
+            num_patches = (h // 16) * (w // 16)
+            tokens = torch.full(
+                (bsz, 1 + num_patches, 16),
+                70_000.0,
+                device=pixel_values.device,
+                dtype=pixel_values.dtype,
+            )
+            return SimpleNamespace(last_hidden_state=tokens)
+
+    backbone = FrozenDinoV3Backbone.from_model(
+        _HighMagnitudeBackbone(),
+        config=BackboneConfig(
+            model_id="dummy/high-mag",
+            max_long_side=160,
+            device="cpu",
+            dtype="bfloat16",
+        ),
+    )
+    cache_dir = tmp_path / "bf16_cache"
+    result = train_heads(
+        frames_dir=frames_dir,
+        annotations_path=ann_path,
+        out_path=tmp_path / "mixed_heads.pt",
+        backbone=backbone,
+        train_config=TrainConfig(
+            epochs=3,
+            batch_size=2,
+            val_split=0.25,
+            enable_hflip=False,
+            enable_vflip=False,
+            cache_dir=str(cache_dir),
+        ),
+        head_config=HeadConfig(proj_dim=16, hidden_dim=16, dropout=0.0, upsample_factor=2),
+        verbose=False,
+    )
+
+    assert np.isfinite(result.best_loss)
+    assert all(np.isfinite(entry["train_loss"]) for entry in result.history)
+    cached_files = list(cache_dir.glob("*.pt"))
+    assert cached_files
+    sample_cached = torch.load(cached_files[0], map_location="cpu", weights_only=True)
+    assert sample_cached.dtype == torch.bfloat16
+    assert torch.isfinite(sample_cached).all()
+

@@ -307,9 +307,7 @@ def _extract_cached_samples(
             )
 
         for tag, hflip, vflip in transforms:
-            if hflip and vflip:
-                aug_bgr = cv2.flip(raw_bgr, -1)
-            elif hflip:
+            if hflip:
                 aug_bgr = cv2.flip(raw_bgr, 1)
             elif vflip:
                 aug_bgr = cv2.flip(raw_bgr, 0)
@@ -373,11 +371,14 @@ def train_heads(
         seed=t_cfg.seed,
     )
 
+    cache_storage_dtype = (
+        "float16" if getattr(backbone, "dtype", None) == torch.float16 else "bfloat16"
+    )
     cache = FeatureCache(
         cache_dir=t_cfg.cache_dir,
         model_id=backbone.config.model_id,
         max_long_side=backbone.config.max_long_side,
-        storage_dtype="float16",
+        storage_dtype=cache_storage_dtype,
     )
     train_samples = _extract_cached_samples(
         train_anns,
