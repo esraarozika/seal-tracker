@@ -238,14 +238,14 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 **Description:** Implement the pure-CPU post-processing pipeline in `detector.py` that converts `MaskHead` mask probabilities and `KeypointHead` 3-channel heatmaps into native-resolution `list[SealDetection]`. Apply mask thresholding, minimum-area noise filtering, connected-component separation, and mask-constrained local-peak extraction for `head`, `tail`, and visible `flippers`.
 
 **Acceptance criteria:**
-- [ ] `postprocess_predictions(mask_probs, keypoint_heatmaps, target_size, config)` resizes maps to native `(H, W)`, thresholds the seal mask, drops components below `min_mask_area` (suppressing water glare/specks), and separates distinct seals via connected components.
-- [ ] Within each seal component mask, extracts at most one `head` peak and one `tail` peak (returning `None` if peak probability < threshold) and zero or more `flippers` via 2D local-maxima NMS (enforcing minimum peak distance and max flipper cap), ignoring any heatmap activation outside the seal mask.
-- [ ] `tests/test_detector.py` covers multi-seal separation, empty/below-threshold masks, noise-speck rejection, missing/occluded head/tail/flippers, and non-720p target resolutions on synthetic NumPy/PyTorch arrays without DINOv3 weights.
+- [x] `postprocess_predictions(mask_probs, keypoint_heatmaps, target_size, config)` resizes maps to native `(H, W)`, thresholds the seal mask, drops components below `min_mask_area` (suppressing water glare/specks), and separates distinct seals via connected components.
+- [x] Within each seal component mask, extracts at most one `head` peak and one `tail` peak (returning `None` if peak probability < threshold) and zero or more `flippers` via 2D local-maxima NMS (enforcing minimum peak distance and max flipper cap), ignoring any heatmap activation outside the seal mask.
+- [x] `tests/test_detector.py` covers multi-seal separation, empty/below-threshold masks, noise-speck rejection, missing/occluded head/tail/flippers, and non-720p target resolutions on synthetic NumPy/PyTorch arrays without DINOv3 weights.
 
 **Verification:**
-- [ ] Tests pass: `uv run pytest tests/test_detector.py -v`
-- [ ] Build succeeds: `uv run ruff check src/ tests/`
-- [ ] Manual check: Inspect post-processed outputs on synthetic 2-seal + glare-speck test arrays to verify exact dot counts and mask bounds
+- [x] Tests pass: `uv run pytest tests/test_detector.py -v`
+- [x] Build succeeds: `uv run ruff check src/ tests/`
+- [x] Manual check: Inspect post-processed outputs on synthetic 2-seal + glare-speck test arrays to verify exact dot counts and mask bounds
 
 **Dependencies:** Task 1, Task 6
 

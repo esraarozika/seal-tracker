@@ -76,7 +76,7 @@ Detailed task specifications (acceptance criteria, verification commands, depend
 
 ### Phase 4: Training, Post-Processing & End-to-End Video Inference
 - [x] Task 8: Implement frozen-backbone two-head training loop
-- [ ] Task 9: Implement CPU mask-keypoint post-processing
+- [x] Task 9: Implement CPU mask-keypoint post-processing
 - [ ] Task 10: Wire end-to-end video prediction CLI
 
 ### Checkpoint 4: Full Local CPU Pipeline End-to-End
