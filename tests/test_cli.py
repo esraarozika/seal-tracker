@@ -267,18 +267,6 @@ def test_subcommand_registrars_support_runtime_type_hint_resolution(registrar: o
     ("command", "argv"),
     [
         (
-            "train",
-            [
-                "train",
-                "--frames-dir",
-                "data/frames/",
-                "--annotations",
-                "data/annotations.json",
-                "--out",
-                "artifacts/heads.pt",
-            ],
-        ),
-        (
             "predict",
             [
                 "predict",

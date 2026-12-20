@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from seal_tracker.annotate import handle_annotate
 from seal_tracker.config import BackboneConfig, TrainConfig
+from seal_tracker.train import handle_train
 from seal_tracker.video import handle_extract_frames
 
 SubcommandHandler = Callable[[argparse.Namespace], int]
@@ -135,7 +136,7 @@ def register_train_subcommand(subparsers: SubParsers) -> None:
         default=Path(train_defaults.cache_dir),
         help=f"Directory for cached frozen patch features (default: {train_defaults.cache_dir}).",
     )
-    parser.set_defaults(handler=_unimplemented_handler("train"))
+    parser.set_defaults(handler=handle_train)
 
 
 def register_predict_subcommand(subparsers: SubParsers) -> None:

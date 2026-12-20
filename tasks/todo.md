@@ -213,14 +213,14 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 **Description:** Implement `train.py` and wire `seal_tracker.cli train` to train `MaskHead` and connected `KeypointHead` jointly from `train_annotations.json` over cached frozen DINOv3 patch features. Build polygon mask targets and 2D Gaussian keypoint heatmaps (handling 0-seal background frames, occluded parts, and multiple flippers), apply lightweight geometric augmentations (horizontal/vertical flips), assert backbone immutability, log validation progress, and save `artifacts/heads.pt`.
 
 **Acceptance criteria:**
-- [ ] Target builder converts `FrameAnnotation` polygons to binary mask targets and `head`/`tail`/`flippers` coordinates to multi-peak 2D Gaussian heatmaps (yielding all-zero targets for 0-seal frames and masking/skipping absent parts cleanly).
-- [ ] Joint loss combines `BCEWithLogitsLoss + soft DiceLoss` for `MaskHead` with weighted keypoint heatmap loss for `KeypointHead` (fed `MaskHead`'s predicted mask map), runs over cached frozen DINOv3 features (with optional flip augmentation views), and asserts all backbone parameters remain frozen before and after training.
-- [ ] `seal_tracker.cli train --frames-dir ... --annotations ... --out artifacts/heads.pt` logs per-epoch train/val mask & keypoint metrics and writes a loadable checkpoint; CPU unit test with a dummy frozen backbone confirms loss decreases over a few epochs without altering backbone weights.
+- [x] Target builder converts `FrameAnnotation` polygons to binary mask targets and `head`/`tail`/`flippers` coordinates to multi-peak 2D Gaussian heatmaps (yielding all-zero targets for 0-seal frames and masking/skipping absent parts cleanly).
+- [x] Joint loss combines `BCEWithLogitsLoss + soft DiceLoss` for `MaskHead` with weighted keypoint heatmap loss for `KeypointHead` (fed `MaskHead`'s predicted mask map), runs over cached frozen DINOv3 features (with optional flip augmentation views), and asserts all backbone parameters remain frozen before and after training.
+- [x] `seal_tracker.cli train --frames-dir ... --annotations ... --out artifacts/heads.pt` logs per-epoch train/val mask & keypoint metrics and writes a loadable checkpoint; CPU unit test with a dummy frozen backbone confirms loss decreases over a few epochs without altering backbone weights.
 
 **Verification:**
-- [ ] Tests pass: `uv run pytest tests/test_train.py -v`
-- [ ] Build succeeds: `uv run ruff check src/ tests/`
-- [ ] Manual check: Run `train` on a tiny synthetic 6-frame dataset on CPU and confirm `artifacts/heads.pt` saves and loads cleanly
+- [x] Tests pass: `uv run pytest tests/test_train.py -v`
+- [x] Build succeeds: `uv run ruff check src/ tests/`
+- [x] Manual check: Run `train` on a tiny synthetic 6-frame dataset on CPU and confirm `artifacts/heads.pt` saves and loads cleanly
 
 **Dependencies:** Task 3, Task 6, Task 7
 

@@ -75,7 +75,7 @@ Detailed task specifications (acceptance criteria, verification commands, depend
 - [ ] Colab/local `HF_TOKEN` smoke check loads Meta DINOv3, confirms `requires_grad=False`, and forwards one real frame through `MaskHead → KeypointHead`
 
 ### Phase 4: Training, Post-Processing & End-to-End Video Inference
-- [ ] Task 8: Implement frozen-backbone two-head training loop
+- [x] Task 8: Implement frozen-backbone two-head training loop
 - [ ] Task 9: Implement CPU mask-keypoint post-processing
 - [ ] Task 10: Wire end-to-end video prediction CLI
 
