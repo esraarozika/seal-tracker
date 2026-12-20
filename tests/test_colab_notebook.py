@@ -83,6 +83,50 @@ def test_colab_install_cell_refreshes_live_kernel_import_paths_and_cells_parse_c
     assert "importlib.invalidate_caches()" in install_cell[install_pos:]
 
 
+def test_colab_notebook_predicts_single_video_first_and_gates_full_batch() -> None:
+    nb = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
+    code_sources = [
+        "".join(cell.get("source", []))
+        for cell in nb["cells"]
+        if cell.get("cell_type") == "code"
+    ]
+
+    predict_cells = [
+        (idx, src)
+        for idx, src in enumerate(code_sources)
+        if '"seal_tracker.cli"' in src and '"predict"' in src
+    ]
+    assert len(predict_cells) == 2, (
+        "Expected one default single-video predict cell and one opt-in full-batch predict cell"
+    )
+
+    single_idx, single_src = predict_cells[0]
+    batch_idx, batch_src = predict_cells[1]
+    preview_idx = next(idx for idx, src in enumerate(code_sources) if "plt.subplots" in src)
+
+    # Single-video prediction runs before visual preview, and full batch comes after preview
+    assert single_idx < preview_idx < batch_idx
+
+    # Single-video cell picks a held-out clip (not one of the 3 training clips)
+    match = re.search(r'SAMPLE_VIDEO_NAME\s*=\s*"([^"]+)"', single_src)
+    assert match is not None
+    sample_video = match.group(1)
+    assert sample_video.lower().endswith(".mp4")
+    assert sample_video.casefold() not in {
+        "00272 gerade.mp4",
+        "dji_0059.mp4",
+        "dji_0997.mp4",
+    }
+    assert "SAMPLE_VIDEO_PATH" in single_src
+    assert "--exclude" not in single_src
+
+    # Full 24-video batch is explicitly disabled by default so 'Run all' only runs 1 video
+    assert "RUN_ALL_HELD_OUT = False" in batch_src
+    assert '"--exclude"' in batch_src
+    for excluded in ("00272 gerade.mp4", "DJI_0059.MP4", "DJI_0997.MP4"):
+        assert excluded in batch_src
+
+
 def test_readme_documents_exact_local_and_colab_commands() -> None:
     assert README_PATH.is_file()
     text = README_PATH.read_text(encoding="utf-8")
