@@ -80,6 +80,81 @@ def test_seal_detection_is_frozen_and_validates_mask_and_confidence() -> None:
         SealDetection(mask=mask, head=None, tail=None, flippers=(), confidence=1.5)
 
 
+def test_seal_detection_rejects_non_ndarray_mask_and_non_unit_confidence() -> None:
+    mask = np.ones((4, 4), dtype=np.bool_)
+
+    with pytest.raises(ValueError, match="2D boolean"):
+        SealDetection(
+            mask=[[True, False], [False, True]],  # type: ignore[arg-type]
+            head=None,
+            tail=None,
+            flippers=(),
+            confidence=0.5,
+        )
+
+    for bad_confidence in (-0.1, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="confidence"):
+            SealDetection(
+                mask=mask,
+                head=None,
+                tail=None,
+                flippers=(),
+                confidence=bad_confidence,
+            )
+
+
+def test_seal_detection_equality_compares_mask_contents_and_fields() -> None:
+    mask_a = np.zeros((8, 8), dtype=np.bool_)
+    mask_a[2:5, 2:5] = True
+    mask_same = mask_a.copy()
+    mask_different = np.zeros((8, 8), dtype=np.bool_)
+    mask_other_shape = np.zeros((4, 8), dtype=np.bool_)
+
+    det_a = SealDetection(
+        mask=mask_a,
+        head=(3, 3),
+        tail=(4, 4),
+        flippers=((2, 3),),
+        confidence=0.9,
+    )
+    det_same = SealDetection(
+        mask=mask_same,
+        head=(3, 3),
+        tail=(4, 4),
+        flippers=((2, 3),),
+        confidence=0.9,
+    )
+    det_diff_mask = SealDetection(
+        mask=mask_different,
+        head=(3, 3),
+        tail=(4, 4),
+        flippers=((2, 3),),
+        confidence=0.9,
+    )
+    det_diff_shape = SealDetection(
+        mask=mask_other_shape,
+        head=(3, 3),
+        tail=(4, 4),
+        flippers=((2, 3),),
+        confidence=0.9,
+    )
+    det_diff_confidence = SealDetection(
+        mask=mask_same,
+        head=(3, 3),
+        tail=(4, 4),
+        flippers=((2, 3),),
+        confidence=0.4,
+    )
+
+    assert det_a == det_same
+    assert det_a != det_diff_mask
+    assert det_a != det_diff_shape
+    assert det_a != det_diff_confidence
+    assert det_a != "not-a-detection"
+    with pytest.raises(TypeError):
+        hash(det_a)
+
+
 def test_backbone_config_defaults_and_validation() -> None:
     cfg = BackboneConfig()
 
@@ -113,6 +188,22 @@ def test_head_config_defaults_and_roundtrip_dict() -> None:
         HeadConfig(dropout=1.0)
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"proj_dim": 0}, "proj_dim"),
+        ({"hidden_dim": -4}, "hidden_dim"),
+        ({"dropout": -0.1}, "dropout"),
+        ({"dropout": float("nan")}, "dropout"),
+        ({"num_keypoint_channels": 0}, "num_keypoint_channels"),
+        ({"upsample_factor": 0}, "upsample_factor"),
+    ],
+)
+def test_head_config_rejects_invalid_bounds(kwargs: dict[str, object], match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        HeadConfig(**kwargs)  # type: ignore[arg-type]
+
+
 def test_train_config_defaults_and_validation() -> None:
     cfg = TrainConfig()
 
@@ -127,6 +218,36 @@ def test_train_config_defaults_and_validation() -> None:
 
     with pytest.raises(ValueError, match="epochs"):
         TrainConfig(epochs=0)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"batch_size": 0}, "batch_size"),
+        ({"learning_rate": 0.0}, "learning_rate"),
+        ({"learning_rate": float("nan")}, "learning_rate"),
+        ({"learning_rate": float("inf")}, "learning_rate"),
+        ({"weight_decay": -1e-5}, "weight_decay"),
+        ({"weight_decay": float("nan")}, "weight_decay"),
+        ({"weight_decay": float("inf")}, "weight_decay"),
+        ({"val_split": -0.1}, "val_split"),
+        ({"val_split": float("nan")}, "val_split"),
+        ({"heatmap_sigma": 0.0}, "heatmap_sigma"),
+        ({"heatmap_sigma": float("nan")}, "heatmap_sigma"),
+        ({"heatmap_sigma": float("inf")}, "heatmap_sigma"),
+        ({"mask_loss_weight": -0.5}, "mask_loss_weight"),
+        ({"mask_loss_weight": float("nan")}, "mask_loss_weight"),
+        ({"mask_loss_weight": float("inf")}, "mask_loss_weight"),
+        ({"keypoint_loss_weight": -0.5}, "keypoint_loss_weight"),
+        ({"keypoint_loss_weight": float("nan")}, "keypoint_loss_weight"),
+        ({"keypoint_loss_weight": float("inf")}, "keypoint_loss_weight"),
+    ],
+)
+def test_train_config_rejects_invalid_and_non_finite_values(
+    kwargs: dict[str, object], match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        TrainConfig(**kwargs)  # type: ignore[arg-type]
 
 
 def test_inference_config_defaults_and_validation() -> None:
@@ -145,6 +266,25 @@ def test_inference_config_defaults_and_validation() -> None:
         InferenceConfig(mask_threshold=-0.1)
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"head_threshold": 1.1}, "head_threshold"),
+        ({"tail_threshold": -0.1}, "tail_threshold"),
+        ({"flipper_threshold": float("nan")}, "flipper_threshold"),
+        ({"min_mask_area": -1}, "min_mask_area"),
+        ({"flipper_min_distance": 0}, "flipper_min_distance"),
+        ({"max_flippers_per_seal": -1}, "max_flippers_per_seal"),
+        ({"batch_size": 0}, "batch_size"),
+    ],
+)
+def test_inference_config_rejects_invalid_thresholds_and_limits(
+    kwargs: dict[str, object], match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        InferenceConfig(**kwargs)  # type: ignore[arg-type]
+
+
 def test_render_config_defaults_and_validation() -> None:
     cfg = RenderConfig()
 
@@ -157,3 +297,17 @@ def test_render_config_defaults_and_validation() -> None:
 
     with pytest.raises(ValueError, match="mask_alpha"):
         RenderConfig(mask_alpha=1.2)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"mask_alpha": float("nan")}, "mask_alpha"),
+        ({"contour_thickness": 0}, "contour_thickness"),
+        ({"dot_radius": 0}, "dot_radius"),
+        ({"dot_outline_thickness": -1}, "dot_outline_thickness"),
+    ],
+)
+def test_render_config_rejects_invalid_geometry(kwargs: dict[str, object], match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        RenderConfig(**kwargs)  # type: ignore[arg-type]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -21,6 +22,16 @@ VALID_DTYPES: frozenset[str] = frozenset({"bfloat16", "float16", "float32"})
 def _validate_unit_interval(name: str, value: float) -> None:
     if not 0.0 <= value <= 1.0:
         raise ValueError(f"{name} must be within [0.0, 1.0], got {value}")
+
+
+def _validate_positive(name: str, value: float) -> None:
+    if not (math.isfinite(value) and value > 0):
+        raise ValueError(f"{name} must be finite and positive, got {value}")
+
+
+def _validate_non_negative(name: str, value: float) -> None:
+    if not (math.isfinite(value) and value >= 0):
+        raise ValueError(f"{name} must be finite and non-negative, got {value}")
 
 
 @dataclass(frozen=True)
@@ -47,6 +58,17 @@ class SealDetection:
             )
         _validate_unit_interval("confidence", self.confidence)
 
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, SealDetection):
+            return NotImplemented
+        return (
+            self.head == other.head
+            and self.tail == other.tail
+            and self.flippers == other.flippers
+            and self.confidence == other.confidence
+            and np.array_equal(self.mask, other.mask)
+        )
+
 
 @dataclass(frozen=True)
 class BackboneConfig:
@@ -63,8 +85,7 @@ class BackboneConfig:
             raise ValueError("model_id must be a non-empty Hugging Face model identifier")
         if self.dtype not in VALID_DTYPES:
             raise ValueError(f"dtype must be one of {sorted(VALID_DTYPES)}, got {self.dtype!r}")
-        if self.max_long_side <= 0:
-            raise ValueError(f"max_long_side must be positive, got {self.max_long_side}")
+        _validate_positive("max_long_side", self.max_long_side)
 
 
 @dataclass(frozen=True)
@@ -78,18 +99,12 @@ class HeadConfig:
     upsample_factor: int = 4
 
     def __post_init__(self) -> None:
-        if self.proj_dim <= 0:
-            raise ValueError(f"proj_dim must be positive, got {self.proj_dim}")
-        if self.hidden_dim <= 0:
-            raise ValueError(f"hidden_dim must be positive, got {self.hidden_dim}")
+        _validate_positive("proj_dim", self.proj_dim)
+        _validate_positive("hidden_dim", self.hidden_dim)
         if not 0.0 <= self.dropout < 1.0:
             raise ValueError(f"dropout must be in [0.0, 1.0), got {self.dropout}")
-        if self.num_keypoint_channels <= 0:
-            raise ValueError(
-                f"num_keypoint_channels must be positive, got {self.num_keypoint_channels}"
-            )
-        if self.upsample_factor < 1:
-            raise ValueError(f"upsample_factor must be >= 1, got {self.upsample_factor}")
+        _validate_positive("num_keypoint_channels", self.num_keypoint_channels)
+        _validate_positive("upsample_factor", self.upsample_factor)
 
 
 @dataclass(frozen=True)
@@ -110,18 +125,15 @@ class TrainConfig:
     cache_dir: str = "artifacts/feature_cache"
 
     def __post_init__(self) -> None:
-        if self.epochs <= 0:
-            raise ValueError(f"epochs must be positive, got {self.epochs}")
-        if self.batch_size <= 0:
-            raise ValueError(f"batch_size must be positive, got {self.batch_size}")
-        if self.learning_rate <= 0:
-            raise ValueError(f"learning_rate must be positive, got {self.learning_rate}")
-        if self.weight_decay < 0:
-            raise ValueError(f"weight_decay must be non-negative, got {self.weight_decay}")
+        _validate_positive("epochs", self.epochs)
+        _validate_positive("batch_size", self.batch_size)
+        _validate_positive("learning_rate", self.learning_rate)
+        _validate_non_negative("weight_decay", self.weight_decay)
         if not 0.0 <= self.val_split < 1.0:
             raise ValueError(f"val_split must be in [0.0, 1.0), got {self.val_split}")
-        if self.heatmap_sigma <= 0:
-            raise ValueError(f"heatmap_sigma must be positive, got {self.heatmap_sigma}")
+        _validate_non_negative("mask_loss_weight", self.mask_loss_weight)
+        _validate_non_negative("keypoint_loss_weight", self.keypoint_loss_weight)
+        _validate_positive("heatmap_sigma", self.heatmap_sigma)
 
 
 @dataclass(frozen=True)
@@ -142,18 +154,10 @@ class InferenceConfig:
         _validate_unit_interval("head_threshold", self.head_threshold)
         _validate_unit_interval("tail_threshold", self.tail_threshold)
         _validate_unit_interval("flipper_threshold", self.flipper_threshold)
-        if self.min_mask_area < 0:
-            raise ValueError(f"min_mask_area must be non-negative, got {self.min_mask_area}")
-        if self.flipper_min_distance < 1:
-            raise ValueError(
-                f"flipper_min_distance must be >= 1, got {self.flipper_min_distance}"
-            )
-        if self.max_flippers_per_seal < 0:
-            raise ValueError(
-                f"max_flippers_per_seal must be non-negative, got {self.max_flippers_per_seal}"
-            )
-        if self.batch_size <= 0:
-            raise ValueError(f"batch_size must be positive, got {self.batch_size}")
+        _validate_non_negative("min_mask_area", self.min_mask_area)
+        _validate_positive("flipper_min_distance", self.flipper_min_distance)
+        _validate_non_negative("max_flippers_per_seal", self.max_flippers_per_seal)
+        _validate_positive("batch_size", self.batch_size)
 
 
 @dataclass(frozen=True)
@@ -173,11 +177,6 @@ class RenderConfig:
 
     def __post_init__(self) -> None:
         _validate_unit_interval("mask_alpha", self.mask_alpha)
-        if self.contour_thickness < 1:
-            raise ValueError(f"contour_thickness must be >= 1, got {self.contour_thickness}")
-        if self.dot_radius < 1:
-            raise ValueError(f"dot_radius must be >= 1, got {self.dot_radius}")
-        if self.dot_outline_thickness < 0:
-            raise ValueError(
-                f"dot_outline_thickness must be non-negative, got {self.dot_outline_thickness}"
-            )
+        _validate_positive("contour_thickness", self.contour_thickness)
+        _validate_positive("dot_radius", self.dot_radius)
+        _validate_non_negative("dot_outline_thickness", self.dot_outline_thickness)
