@@ -207,16 +207,10 @@ class SealHeads(nn.Module):
         self.mask_head = MaskHead(in_channels=in_channels, config=self.config)
         self.keypoint_head = KeypointHead(in_channels=in_channels, config=self.config)
 
-    def forward(
-        self,
-        patch_features: Tensor,
-        *,
-        detach_mask_for_keypoints: bool = False,
-    ) -> HeadOutputs:
+    def forward(self, patch_features: Tensor) -> HeadOutputs:
         mask_logits = self.mask_head(patch_features)
         mask_probs = torch.sigmoid(mask_logits)
-        mask_for_kp = mask_probs.detach() if detach_mask_for_keypoints else mask_probs
-        keypoint_logits = self.keypoint_head(patch_features, mask_for_kp)
+        keypoint_logits = self.keypoint_head(patch_features, mask_probs)
         return HeadOutputs(
             mask_logits=mask_logits,
             mask_probs=mask_probs,
