@@ -34,6 +34,20 @@ def _validate_non_negative(name: str, value: float) -> None:
         raise ValueError(f"{name} must be finite and non-negative, got {value}")
 
 
+def _validate_non_empty_str(name: str, value: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a non-empty string, got {value!r}")
+
+
+def _validate_bgr_color(name: str, value: ColorBGR) -> None:
+    if (
+        not isinstance(value, tuple)
+        or len(value) != 3
+        or not all(isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= 255 for c in value)
+    ):
+        raise ValueError(f"{name} must be a 3-tuple of ints in [0, 255], got {value!r}")
+
+
 @dataclass(frozen=True)
 class SealDetection:
     """Single detected seal at native frame resolution."""
@@ -81,11 +95,13 @@ class BackboneConfig:
     device: str | None = None
 
     def __post_init__(self) -> None:
-        if not self.model_id.strip():
-            raise ValueError("model_id must be a non-empty Hugging Face model identifier")
+        _validate_non_empty_str("model_id", self.model_id)
         if self.dtype not in VALID_DTYPES:
             raise ValueError(f"dtype must be one of {sorted(VALID_DTYPES)}, got {self.dtype!r}")
+        _validate_non_empty_str("attn_implementation", self.attn_implementation)
         _validate_positive("max_long_side", self.max_long_side)
+        if self.device is not None:
+            _validate_non_empty_str("device", self.device)
 
 
 @dataclass(frozen=True)
@@ -134,6 +150,7 @@ class TrainConfig:
         _validate_non_negative("mask_loss_weight", self.mask_loss_weight)
         _validate_non_negative("keypoint_loss_weight", self.keypoint_loss_weight)
         _validate_positive("heatmap_sigma", self.heatmap_sigma)
+        _validate_non_empty_str("cache_dir", self.cache_dir)
 
 
 @dataclass(frozen=True)
@@ -176,7 +193,12 @@ class RenderConfig:
     show_legend: bool = True
 
     def __post_init__(self) -> None:
+        _validate_bgr_color("mask_color_bgr", self.mask_color_bgr)
         _validate_unit_interval("mask_alpha", self.mask_alpha)
         _validate_positive("contour_thickness", self.contour_thickness)
+        _validate_bgr_color("head_color_bgr", self.head_color_bgr)
+        _validate_bgr_color("tail_color_bgr", self.tail_color_bgr)
+        _validate_bgr_color("flipper_color_bgr", self.flipper_color_bgr)
         _validate_positive("dot_radius", self.dot_radius)
+        _validate_bgr_color("dot_outline_color_bgr", self.dot_outline_color_bgr)
         _validate_non_negative("dot_outline_thickness", self.dot_outline_thickness)

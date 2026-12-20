@@ -206,6 +206,26 @@ def test_backbone_config_defaults_and_validation() -> None:
         BackboneConfig(max_long_side=0)
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"attn_implementation": ""}, "attn_implementation"),
+        ({"attn_implementation": "   "}, "attn_implementation"),
+        ({"device": ""}, "device"),
+        ({"device": "   "}, "device"),
+    ],
+)
+def test_backbone_config_rejects_blank_string_fields(kwargs: dict[str, object], match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        BackboneConfig(**kwargs)  # type: ignore[arg-type]
+
+
+def test_backbone_config_accepts_explicit_device_and_attention_strings() -> None:
+    cfg = BackboneConfig(attn_implementation="eager", device="cuda:0")
+    assert cfg.attn_implementation == "eager"
+    assert cfg.device == "cuda:0"
+
+
 def test_head_config_defaults_and_roundtrip_dict() -> None:
     cfg = HeadConfig()
 
@@ -273,6 +293,8 @@ def test_train_config_defaults_and_validation() -> None:
         ({"keypoint_loss_weight": -0.5}, "keypoint_loss_weight"),
         ({"keypoint_loss_weight": float("nan")}, "keypoint_loss_weight"),
         ({"keypoint_loss_weight": float("inf")}, "keypoint_loss_weight"),
+        ({"cache_dir": ""}, "cache_dir"),
+        ({"cache_dir": "   "}, "cache_dir"),
     ],
 )
 def test_train_config_rejects_invalid_and_non_finite_values(
@@ -343,6 +365,35 @@ def test_render_config_defaults_and_validation() -> None:
 def test_render_config_rejects_invalid_geometry(kwargs: dict[str, object], match: str) -> None:
     with pytest.raises(ValueError, match=match):
         RenderConfig(**kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_color"),
+    [
+        ("mask_color_bgr", (0, 0)),
+        ("mask_color_bgr", (0, 0, 0, 255)),
+        ("head_color_bgr", (-1, 0, 255)),
+        ("tail_color_bgr", (0, 256, 0)),
+        ("flipper_color_bgr", (255, 0, 0.5)),
+        ("dot_outline_color_bgr", (True, 255, 255)),
+        ("mask_color_bgr", [204, 184, 0]),
+    ],
+)
+def test_render_config_rejects_invalid_bgr_colors(field: str, bad_color: object) -> None:
+    with pytest.raises(ValueError, match=field):
+        RenderConfig(**{field: bad_color})  # type: ignore[arg-type]
+
+
+def test_render_config_accepts_bgr_channel_boundaries() -> None:
+    cfg = RenderConfig(
+        mask_color_bgr=(0, 0, 0),
+        head_color_bgr=(255, 255, 255),
+        tail_color_bgr=(0, 255, 0),
+        flipper_color_bgr=(255, 0, 0),
+        dot_outline_color_bgr=(0, 0, 0),
+    )
+    assert cfg.mask_color_bgr == (0, 0, 0)
+    assert cfg.head_color_bgr == (255, 255, 255)
 
 
 def test_config_and_detection_accept_inclusive_boundary_values() -> None:
