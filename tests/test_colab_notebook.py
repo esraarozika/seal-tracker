@@ -31,12 +31,19 @@ def test_colab_notebook_is_valid_json_thin_runner_without_hardcoded_tokens() -> 
     assert "drive.mount" in joined
     assert 'userdata.get("HF_TOKEN")' in joined
     assert "transformers>=4.56.0" in joined
-    assert "pytest tests/ -v" in joined
-    assert "python -m seal_tracker.cli train" in joined
-    assert "python -m seal_tracker.cli predict" in joined
+    assert '"pytest", "tests/", "-v"' in joined or "pytest tests/ -v" in joined
+    assert "seal_tracker.cli" in joined
+    assert '"train"' in joined
+    assert '"predict"' in joined
     assert "00272 gerade.mp4" in joined
     assert "DJI_0059.MP4" in joined
     assert "DJI_0997.MP4" in joined
+
+    # Fail-fast execution under Colab "Run all" (no unchecked `!pytest` or `!python -m` magics)
+    assert "subprocess.run(" in joined
+    assert "check=True" in joined
+    assert "!pytest " not in joined
+    assert "!python -m seal_tracker.cli" not in joined
 
     # Thin runner: zero duplicated model/render class definitions or hardcoded HF tokens
     assert "class MaskHead" not in joined
