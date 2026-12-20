@@ -1,5 +1,23 @@
 # Local seal video dataset (too large for Git)
 Seal-Vid/
 
+# Virtual environments & local secrets
+.venv/
+.env
+.env.*
+
+# Generated data, frames, outputs, and model artifacts
+data/
+artifacts/
+*.pt
+
+# Python & tool caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
 # macOS metadata
 .DS_Store

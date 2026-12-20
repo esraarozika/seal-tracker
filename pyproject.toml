@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "seal-tracker"
+version = "0.1.0"
+description = "DINOv3 seal identification POC with a frozen backbone and two connected trainable heads"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    # Linux / Colab / Apple Silicon: latest CUDA/modern PyTorch + latest transformers (v5.x)
+    "torch>=2.6.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    "transformers>=5.0.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    "numpy>=2.0.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    # Intel macOS (x86_64): prebuilt CPU stack for local tests and annotation
+    "torch==2.2.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "transformers>=4.56.0,<5.0.0; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "numpy<2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    # Shared runtime dependencies
+    "accelerate",
+    "opencv-python",
+    "pillow",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "UP"]
