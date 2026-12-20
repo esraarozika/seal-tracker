@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 from pathlib import Path
@@ -59,6 +60,27 @@ def test_colab_notebook_is_valid_json_thin_runner_without_hardcoded_tokens() -> 
     # Avoid colliding opencv-python-headless with Colab's preinstalled opencv-python
     assert "opencv-python-headless" not in joined
     assert "opencv-python" in joined
+
+
+def test_colab_install_cell_refreshes_live_kernel_import_paths_and_cells_parse_cleanly() -> None:
+    nb = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
+    code_sources = [
+        "".join(cell.get("source", []))
+        for cell in nb["cells"]
+        if cell.get("cell_type") == "code"
+    ]
+
+    # Every code cell (ignoring IPython line magics like %cd and !nvidia-smi) must be valid Python
+    for idx, src in enumerate(code_sources):
+        cleaned = "\n".join(
+            "" if line.lstrip().startswith(("%", "!")) else line for line in src.splitlines()
+        )
+        ast.parse(cleaned, filename=f"run_colab.ipynb#cell-{idx}")
+
+    install_cell = next(src for src in code_sources if '"-e", "."' in src)
+    install_pos = install_cell.index('"-e", "."')
+    assert "site.addsitedir" in install_cell[install_pos:]
+    assert "importlib.invalidate_caches()" in install_cell[install_pos:]
 
 
 def test_readme_documents_exact_local_and_colab_commands() -> None:
