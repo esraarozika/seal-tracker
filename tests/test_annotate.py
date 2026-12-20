@@ -488,3 +488,71 @@ def test_annotation_session_undo_steps_back_all_stages_and_removes_committed_sea
     assert load_annotations(out_json).frames == ()
 
 
+def test_annotation_session_respects_manifest_order_and_appends_unlisted_frames(
+    tmp_path: Path,
+) -> None:
+    frames_dir = tmp_path / "frames"
+    _write_dummy_frames(
+        frames_dir,
+        [
+            ("a.png", 100, 80),
+            ("b.png", 100, 80),
+            ("c.png", 100, 80),
+            ("d.png", 100, 80),
+        ],
+    )
+    (frames_dir / "manifest.json").write_text(
+        json.dumps({"frames": [{"filename": "c.png"}, {"filename": "a.png"}]}),
+        encoding="utf-8",
+    )
+
+    session = AnnotationSession.from_directory(frames_dir, tmp_path / "out.json")
+    assert [p.name for p in session.frame_paths] == ["c.png", "a.png", "b.png", "d.png"]
+
+
+@pytest.mark.parametrize(
+    "bad_manifest_json",
+    [
+        "[]",
+        '{"frames": "not-a-list"}',
+        '{"frames": [123, null, {"filename": "b.png"}]}',
+    ],
+)
+def test_annotation_session_ignores_malformed_manifest_json_shapes(
+    tmp_path: Path,
+    bad_manifest_json: str,
+) -> None:
+    frames_dir = tmp_path / "frames"
+    _write_dummy_frames(frames_dir, [("a.png", 100, 80), ("b.png", 100, 80)])
+    (frames_dir / "manifest.json").write_text(bad_manifest_json, encoding="utf-8")
+
+    session = AnnotationSession.from_directory(frames_dir, tmp_path / "out.json")
+    assert sorted(p.name for p in session.frame_paths) == ["a.png", "b.png"]
+
+
+def test_dispatch_key_tolerates_x11_lock_modifier_bits_while_blocking_extended_keys(
+    tmp_path: Path,
+) -> None:
+    from seal_tracker.annotate import dispatch_key
+
+    frames_dir = tmp_path / "frames"
+    _write_dummy_frames(frames_dir, [("0000_a.png", 160, 120), ("0001_b.png", 160, 120)])
+    out_json = tmp_path / "annotations.json"
+    session = AnnotationSession.from_directory(frames_dir, out_json)
+
+    # X11 NumLock/CapsLock modifier bits (0x100000) combined with arrow & ASCII keys
+    assert dispatch_key(session, 0x100000 | 65363) is True
+    assert session.current_index == 1
+    assert dispatch_key(session, 0x100000 | 65361) is True
+    assert session.current_index == 0
+    assert dispatch_key(session, 0x100000 | ord("n")) is True
+    assert session.current_index == 1
+
+    # Unknown X11 extended keysym with modifier bits must still be ignored
+    assert dispatch_key(session, 0x100000 | 0xFF00 | ord("q")) is True
+
+    # ASCII 'q' with X11 Lock modifier still saves and quits
+    assert dispatch_key(session, 0x100000 | ord("q")) is False
+    assert out_json.is_file()
+
+

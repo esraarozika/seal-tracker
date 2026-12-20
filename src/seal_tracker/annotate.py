@@ -82,10 +82,14 @@ def _discover_frame_paths(frames_dir: Path) -> list[Path]:
     if manifest_path.is_file():
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            for item in manifest.get("frames", []):
-                name = item.get("filename")
-                if isinstance(name, str) and name in pngs:
-                    ordered.append(pngs.pop(name))
+            raw_frames = manifest.get("frames", []) if isinstance(manifest, dict) else []
+            if isinstance(raw_frames, list):
+                for item in raw_frames:
+                    if not isinstance(item, dict):
+                        continue
+                    name = item.get("filename")
+                    if isinstance(name, str) and name in pngs:
+                        ordered.append(pngs.pop(name))
         except (ValueError, TypeError, OSError):
             pass
 
@@ -567,7 +571,7 @@ _PREV_FRAME_EXT_KEYS: frozenset[int] = frozenset({63234, 2424832, 65361})
 
 def dispatch_key(session: AnnotationSession, key_raw: int) -> bool:
     """Apply an OpenCV `waitKeyEx` keycode to `session`; returns `False` when quitting."""
-    if key_raw == -1:
+    if key_raw < 0:
         return True
     if key_raw in _NEXT_FRAME_EXT_KEYS:
         session.next_frame()
@@ -575,27 +579,36 @@ def dispatch_key(session: AnnotationSession, key_raw: int) -> bool:
     if key_raw in _PREV_FRAME_EXT_KEYS:
         session.prev_frame()
         return True
-    if not (0 <= key_raw <= 0xFF):
+
+    # Strip high X11 modifier bits (e.g., NumLock 0x100000) while keeping 16-bit keysyms intact.
+    key_sym = key_raw & 0xFFFF
+    if key_sym in _NEXT_FRAME_EXT_KEYS:
+        session.next_frame()
+        return True
+    if key_sym in _PREV_FRAME_EXT_KEYS:
+        session.prev_frame()
+        return True
+    if not (0 <= key_sym <= 0xFF):
         return True
 
-    if key_raw in (ord("q"), ord("Q"), 27):  # q or Esc
+    if key_sym in (ord("q"), ord("Q"), 27):  # q or Esc
         session.save()
         return False
-    if key_raw in (13, 10, 32):  # Enter or Space
+    if key_sym in (13, 10, 32):  # Enter or Space
         session.advance_stage()
-    elif key_raw in (ord("s"), ord("S")):
+    elif key_sym in (ord("s"), ord("S")):
         session.skip_part()
-    elif key_raw in (ord("u"), ord("U"), ord("z"), ord("Z"), 8, 127):
+    elif key_sym in (ord("u"), ord("U"), ord("z"), ord("Z"), 8, 127):
         session.undo()
-    elif key_raw in (ord("c"), ord("C")):
+    elif key_sym in (ord("c"), ord("C")):
         session.cancel_draft()
-    elif key_raw in (ord("0"), ord("e"), ord("E")):
+    elif key_sym in (ord("0"), ord("e"), ord("E")):
         session.mark_empty_frame(auto_advance=True)
-    elif key_raw in (ord("n"), ord("N"), ord("]")):
+    elif key_sym in (ord("n"), ord("N"), ord("]")):
         session.next_frame()
-    elif key_raw in (ord("p"), ord("P"), ord("[")):
+    elif key_sym in (ord("p"), ord("P"), ord("[")):
         session.prev_frame()
-    elif key_raw in (ord("w"), ord("W")):
+    elif key_sym in (ord("w"), ord("W")):
         session.save()
         session.status_message = f"Saved {session.saved_frame_count} frame(s)"
     return True
