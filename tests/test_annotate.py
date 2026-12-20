@@ -391,3 +391,100 @@ def test_cli_annotate_handles_missing_dir_and_delegates_to_ui(
     assert called["frames_dir"] == tmp_path / "frames"
     assert called["output_path"] == tmp_path / "train_annotations.json"
 
+
+@pytest.mark.parametrize(
+    "bad_frame_name",
+    [
+        "../escape.png",
+        "../../etc/passwd",
+        "/abs/path/frame.png",
+        "subdir/frame.png",
+        r"subdir\frame.png",
+        ".",
+        "..",
+    ],
+)
+def test_frame_annotation_rejects_path_traversal_and_separators(bad_frame_name: str) -> None:
+    with pytest.raises(ValueError, match="filename|separator|traversal|bare"):
+        FrameAnnotation(frame=bad_frame_name, width=100, height=100, seals=())
+
+
+def test_dispatch_key_handles_x11_arrow_keys_without_triggering_quit_or_skip(
+    tmp_path: Path,
+) -> None:
+    from seal_tracker.annotate import dispatch_key
+
+    frames_dir = tmp_path / "frames"
+    _write_dummy_frames(
+        frames_dir,
+        [("0000_a.png", 200, 150), ("0001_b.png", 200, 150)],
+    )
+    out_json = tmp_path / "annotations.json"
+    session = AnnotationSession.from_directory(frames_dir, out_json)
+
+    # X11 Right Arrow (65363 = 0xFF53, low byte == ord('S')) must advance frame, not skip
+    assert dispatch_key(session, 65363) is True
+    assert session.current_index == 1
+
+    # X11 Left Arrow (65361 = 0xFF51, low byte == ord('Q')) must move to prev frame, NOT quit
+    assert dispatch_key(session, 65361) is True
+    assert session.current_index == 0
+
+    # macOS & Windows arrow codes also navigate cleanly
+    assert dispatch_key(session, 63235) is True
+    assert session.current_index == 1
+    assert dispatch_key(session, 63234) is True
+    assert session.current_index == 0
+    assert dispatch_key(session, 2555904) is True
+    assert session.current_index == 1
+    assert dispatch_key(session, 2424832) is True
+    assert session.current_index == 0
+
+    # Unknown extended key whose low byte is 'q' must NOT quit
+    assert dispatch_key(session, 0xFF00 | ord("q")) is True
+
+    # Real ASCII 's' skips head in HEAD stage; real ASCII 'q' saves and signals exit
+    for pt in ((10, 10), (50, 10), (50, 50)):
+        session.add_point(pt)
+    assert dispatch_key(session, 13) is True  # Enter -> HEAD
+    assert session.stage == AnnotationStage.HEAD
+    assert dispatch_key(session, ord("s")) is True  # Skip head -> TAIL
+    assert session.stage == AnnotationStage.TAIL
+    assert dispatch_key(session, ord("q")) is False
+    assert out_json.is_file()
+
+
+def test_annotation_session_undo_steps_back_all_stages_and_removes_committed_seal(
+    tmp_path: Path,
+) -> None:
+    frames_dir = tmp_path / "frames"
+    _write_dummy_frames(frames_dir, [("0000_a.png", 200, 150)])
+    out_json = tmp_path / "annotations.json"
+    session = AnnotationSession.from_directory(frames_dir, out_json)
+
+    for pt in ((10, 10), (60, 10), (60, 60)):
+        session.add_point(pt)
+    session.advance_stage()  # -> HEAD
+    assert session.undo()  # HEAD -> POLYGON
+    assert session.stage == AnnotationStage.POLYGON
+    assert len(session.draft_polygon) == 3
+
+    session.advance_stage()  # -> HEAD
+    session.add_point((20, 20))  # -> TAIL
+    session.add_point((55, 55))  # -> FLIPPERS
+    assert session.undo()  # FLIPPERS (empty) -> TAIL
+    assert session.stage == AnnotationStage.TAIL
+    assert session.draft_tail is None
+
+    session.skip_part()  # -> FLIPPERS
+    session.advance_stage()  # -> commit seal #1
+    assert len(session.current_seals) == 1
+    assert session.is_current_frame_saved
+
+    # Undo committed seal removes it and un-saves frame cleanly
+    assert session.undo()
+    assert session.current_seals == []
+    assert not session.is_current_frame_saved
+    assert load_annotations(out_json).frames == ()
+
+
