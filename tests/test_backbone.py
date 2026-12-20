@@ -375,3 +375,47 @@ def test_resolve_device_and_dtype_handles_cuda_bfloat16_and_float16_fallback(
     assert device_fp32 == torch.device("cuda:0")
     assert dtype_fp32 == torch.float32
 
+
+def test_from_pretrained_preserves_float32_rope_buffers_when_loading_bfloat16(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from transformers.models.dinov3_vit import DINOv3ViTConfig, DINOv3ViTModel
+
+    from seal_tracker import backbone as backbone_mod
+
+    tiny_cfg = DINOv3ViTConfig(
+        hidden_size=32,
+        intermediate_size=64,
+        num_hidden_layers=1,
+        num_attention_heads=4,
+        patch_size=16,
+        num_register_tokens=4,
+    )
+    model_dir = tmp_path / "tiny_dinov3"
+    DINOv3ViTModel(tiny_cfg).save_pretrained(model_dir)
+
+    # Simulate a CUDA bfloat16 runtime on CPU so AutoModel.from_pretrained loads weights in bf16
+    # while keeping RoPE inv_freq buffers in float32.
+    monkeypatch.setattr(
+        backbone_mod,
+        "resolve_device_and_dtype",
+        lambda _cfg: (torch.device("cpu"), torch.bfloat16),
+    )
+
+    with pytest.warns(RuntimeWarning, match="AutoImageProcessor"):
+        backbone = FrozenDinoV3Backbone.from_pretrained(
+            BackboneConfig(model_id=str(model_dir), max_long_side=64, dtype="bfloat16")
+        )
+
+    assert backbone.model.embeddings.patch_embeddings.weight.dtype == torch.bfloat16
+    assert backbone.model.rope_embeddings.inv_freq.dtype == torch.float32
+    assert all(not p.requires_grad for p in backbone.parameters())
+
+    frame = np.full((32, 64, 3), 120, dtype=np.uint8)
+    feats = backbone.extract_patch_features([frame])
+    assert feats.shape == (1, 32, 2, 4)
+    assert feats.dtype == torch.bfloat16
+    assert torch.isfinite(feats).all()
+
+

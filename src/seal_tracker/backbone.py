@@ -187,6 +187,7 @@ class FrozenDinoV3Backbone(nn.Module):
         dtype: torch.dtype,
         image_mean: Sequence[float] = DEFAULT_IMAGE_MEAN,
         image_std: Sequence[float] = DEFAULT_IMAGE_STD,
+        cast_model_dtype: bool = True,
     ) -> None:
         super().__init__()
         self._config = config
@@ -204,7 +205,12 @@ class FrozenDinoV3Backbone(nn.Module):
         self._patch_size = int(getattr(model_cfg, "patch_size", 16))
         self.num_register_tokens = int(getattr(model_cfg, "num_register_tokens", 0))
 
-        self.model.to(device=self.device, dtype=self.dtype)
+        if cast_model_dtype:
+            self.model.to(device=self.device, dtype=self.dtype)
+        else:
+            # AutoModel.from_pretrained already loaded weights in `dtype` while keeping
+            # float32 buffers (e.g., 2D RoPE `inv_freq`) intact; only move device here.
+            self.model.to(device=self.device)
         self._enforce_frozen()
 
     @property
@@ -251,6 +257,7 @@ class FrozenDinoV3Backbone(nn.Module):
             dtype=dtype,
             image_mean=image_mean,
             image_std=image_std,
+            cast_model_dtype=True,
         )
 
     @classmethod
@@ -324,6 +331,7 @@ class FrozenDinoV3Backbone(nn.Module):
             dtype=dtype,
             image_mean=image_mean,
             image_std=image_std,
+            cast_model_dtype=False,
         )
 
     def extract_patch_features(self, frames_bgr: Sequence[np.ndarray]) -> Tensor:
