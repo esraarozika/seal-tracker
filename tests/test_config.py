@@ -145,11 +145,43 @@ def test_seal_detection_equality_compares_mask_contents_and_fields() -> None:
         flippers=((2, 3),),
         confidence=0.4,
     )
+    det_diff_head = SealDetection(
+        mask=mask_same,
+        head=(1, 1),
+        tail=(4, 4),
+        flippers=((2, 3),),
+        confidence=0.9,
+    )
+    det_none_head = SealDetection(
+        mask=mask_same,
+        head=None,
+        tail=(4, 4),
+        flippers=((2, 3),),
+        confidence=0.9,
+    )
+    det_diff_tail = SealDetection(
+        mask=mask_same,
+        head=(3, 3),
+        tail=None,
+        flippers=((2, 3),),
+        confidence=0.9,
+    )
+    det_diff_flippers = SealDetection(
+        mask=mask_same,
+        head=(3, 3),
+        tail=(4, 4),
+        flippers=((2, 3), (5, 5)),
+        confidence=0.9,
+    )
 
     assert det_a == det_same
     assert det_a != det_diff_mask
     assert det_a != det_diff_shape
     assert det_a != det_diff_confidence
+    assert det_a != det_diff_head
+    assert det_a != det_none_head
+    assert det_a != det_diff_tail
+    assert det_a != det_diff_flippers
     assert det_a != "not-a-detection"
     with pytest.raises(TypeError):
         hash(det_a)
@@ -311,3 +343,43 @@ def test_render_config_defaults_and_validation() -> None:
 def test_render_config_rejects_invalid_geometry(kwargs: dict[str, object], match: str) -> None:
     with pytest.raises(ValueError, match=match):
         RenderConfig(**kwargs)  # type: ignore[arg-type]
+
+
+def test_config_and_detection_accept_inclusive_boundary_values() -> None:
+    mask = np.zeros((4, 4), dtype=np.bool_)
+
+    det_zero = SealDetection(mask=mask, head=None, tail=None, flippers=(), confidence=0.0)
+    det_one = SealDetection(mask=mask, head=None, tail=None, flippers=(), confidence=1.0)
+    assert det_zero.confidence == 0.0
+    assert det_one.confidence == 1.0
+
+    head_cfg = HeadConfig(dropout=0.0)
+    assert head_cfg.dropout == 0.0
+
+    train_cfg = TrainConfig(
+        weight_decay=0.0,
+        val_split=0.0,
+        mask_loss_weight=0.0,
+        keypoint_loss_weight=0.0,
+    )
+    assert train_cfg.weight_decay == 0.0
+    assert train_cfg.val_split == 0.0
+    assert train_cfg.mask_loss_weight == 0.0
+    assert train_cfg.keypoint_loss_weight == 0.0
+
+    inf_cfg = InferenceConfig(
+        mask_threshold=0.0,
+        head_threshold=1.0,
+        tail_threshold=0.0,
+        flipper_threshold=1.0,
+        min_mask_area=0,
+        max_flippers_per_seal=0,
+    )
+    assert inf_cfg.min_mask_area == 0
+    assert inf_cfg.max_flippers_per_seal == 0
+
+    render_transparent = RenderConfig(mask_alpha=0.0, dot_outline_thickness=0)
+    render_opaque = RenderConfig(mask_alpha=1.0)
+    assert render_transparent.mask_alpha == 0.0
+    assert render_transparent.dot_outline_thickness == 0
+    assert render_opaque.mask_alpha == 1.0
