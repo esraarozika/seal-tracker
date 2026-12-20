@@ -1,0 +1,65 @@
+"""Validation tests for the thin Google Colab GPU runner notebook and README quickstart."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+NOTEBOOK_PATH = REPO_ROOT / "notebooks" / "run_colab.ipynb"
+README_PATH = REPO_ROOT / "README.md"
+
+
+def test_colab_notebook_is_valid_json_thin_runner_without_hardcoded_tokens() -> None:
+    assert NOTEBOOK_PATH.is_file()
+    nb = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
+
+    assert nb["nbformat"] == 4
+    assert isinstance(nb["cells"], list)
+    assert len(nb["cells"]) >= 6
+
+    code_sources = [
+        "".join(cell.get("source", []))
+        for cell in nb["cells"]
+        if cell.get("cell_type") == "code"
+    ]
+    joined = "\n".join(code_sources)
+
+    # Required Colab workflow steps
+    assert "nvidia-smi" in joined
+    assert "drive.mount" in joined
+    assert 'userdata.get("HF_TOKEN")' in joined
+    assert "transformers>=4.56.0" in joined
+    assert "pytest tests/ -v" in joined
+    assert "python -m seal_tracker.cli train" in joined
+    assert "python -m seal_tracker.cli predict" in joined
+    assert "00272 gerade.mp4" in joined
+    assert "DJI_0059.MP4" in joined
+    assert "DJI_0997.MP4" in joined
+
+    # Thin runner: zero duplicated model/render class definitions or hardcoded HF tokens
+    assert "class MaskHead" not in joined
+    assert "class KeypointHead" not in joined
+    assert "def render_frame" not in joined
+    assert re.search(r"hf_[A-Za-z0-9]{10,}", joined) is None
+
+
+def test_readme_documents_exact_local_and_colab_commands() -> None:
+    assert README_PATH.is_file()
+    text = README_PATH.read_text(encoding="utf-8")
+
+    for expected in (
+        "uv sync",
+        "extract-frames",
+        "annotate",
+        "train",
+        "predict",
+        "00272 gerade.mp4",
+        "DJI_0059.MP4",
+        "DJI_0997.MP4",
+        "uv run pytest tests/ -v",
+        "uv run ruff check src/ tests/",
+        "notebooks/run_colab.ipynb",
+    ):
+        assert expected in text

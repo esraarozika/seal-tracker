@@ -84,7 +84,7 @@ Detailed task specifications (acceptance criteria, verification commands, depend
 - [x] End-to-end synthetic CLI run (`extract-frames → annotate → train → predict`) writes playable native-resolution overlay MP4s
 
 ### Phase 5: Colab GPU Execution & Visual POC Validation
-- [ ] Task 11: Create thin Google Colab GPU runner notebook
+- [x] Task 11: Create thin Google Colab GPU runner notebook
 - [ ] Task 12: Validate POC on 24 held-out Colab videos
 
 ### Checkpoint 5: POC Complete

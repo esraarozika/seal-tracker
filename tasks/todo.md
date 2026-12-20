@@ -298,14 +298,14 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 **Description:** Create `notebooks/run_colab.ipynb` (and a concise `README.md` quickstart) providing a reproducible, thin Google Colab GPU runner that mounts Drive, installs `seal_tracker`, loads `HF_TOKEN` securely from Colab Secrets, runs `train` on the ~100-frame annotations, runs `predict` across all 24 held-out videos in `Seal-Vid/`, and previews sample rendered frames inline.
 
 **Acceptance criteria:**
-- [ ] `notebooks/run_colab.ipynb` contains valid JSON notebook structure, delegates all training/inference logic to `seal_tracker.cli` (zero duplicated model/render code), and authenticates via `google.colab.userdata.get("HF_TOKEN")` with no hardcoded tokens.
-- [ ] Notebook cells clearly cover: (1) GPU/VRAM check + Drive mount, (2) repo clone + install on Colab's latest CUDA PyTorch stack (`transformers>=4.56.0`, `accelerate`, `pip install --no-deps -e .` or `pip install -e .` without downgrading CUDA `torch`) + running `pytest tests/ -v`, (3) `train` invocation saving `artifacts/heads.pt`, (4) `predict` invocation excluding `00272 gerade.mp4`, `DJI_0059.MP4`, and `DJI_0997.MP4`, and (5) inline visual sanity preview of rendered frames from both DJI and non-DJI outputs.
-- [ ] `README.md` documents the exact local (`extract-frames`, `annotate`, `pytest`, `ruff`) and Colab (`train`, `predict`) commands matching `SPEC.md`.
+- [x] `notebooks/run_colab.ipynb` contains valid JSON notebook structure, delegates all training/inference logic to `seal_tracker.cli` (zero duplicated model/render code), and authenticates via `google.colab.userdata.get("HF_TOKEN")` with no hardcoded tokens.
+- [x] Notebook cells clearly cover: (1) GPU/VRAM check + Drive mount, (2) repo clone + install on Colab's latest CUDA PyTorch stack (`transformers>=4.56.0`, `accelerate`, `pip install --no-deps -e .` or `pip install -e .` without downgrading CUDA `torch`) + running `pytest tests/ -v`, (3) `train` invocation saving `artifacts/heads.pt`, (4) `predict` invocation excluding `00272 gerade.mp4`, `DJI_0059.MP4`, and `DJI_0997.MP4`, and (5) inline visual sanity preview of rendered frames from both DJI and non-DJI outputs.
+- [x] `README.md` documents the exact local (`extract-frames`, `annotate`, `pytest`, `ruff`) and Colab (`train`, `predict`) commands matching `SPEC.md`.
 
 **Verification:**
-- [ ] Tests pass: `uv run python -m json.tool notebooks/run_colab.ipynb > /dev/null` and `uv run pytest tests/ -v`
-- [ ] Build succeeds: `uv run ruff check src/ tests/`
-- [ ] Manual check: Open `notebooks/run_colab.ipynb` in Colab (or inspect cells) to verify paths, secrets handling, and CLI flags match `SPEC.md`
+- [x] Tests pass: `uv run python -m json.tool notebooks/run_colab.ipynb > /dev/null` and `uv run pytest tests/ -v`
+- [x] Build succeeds: `uv run ruff check src/ tests/`
+- [x] Manual check: Open `notebooks/run_colab.ipynb` in Colab (or inspect cells) to verify paths, secrets handling, and CLI flags match `SPEC.md`
 
 **Dependencies:** Task 8, Task 10
 
