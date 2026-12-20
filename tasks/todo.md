@@ -11,15 +11,15 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 **Description:** Set up the `uv`-managed Python 3.10+ project (`pyproject.toml`, `uv.lock`), update `.gitignore` per `SPEC.md` boundaries so `.venv/`, `data/`, `artifacts/`, checkpoints, and secrets are never committed, define all typed configuration dataclasses and visual overlay constants in `config.py`, and wire the `python -m seal_tracker.cli` subcommand entrypoint (`extract-frames`, `annotate`, `train`, `predict`).
 
 **Acceptance criteria:**
-- [ ] `pyproject.toml` defines `seal-tracker` (`src/` layout), runtime dependencies (`torch`, `transformers>=4.56.0`, `accelerate`, `opencv-python`, `numpy`, `pillow`) with platform markers keeping Linux/Colab on the latest CUDA stack (`torch>=2.6`, latest `transformers` v5.x) and Intel macOS (`darwin`/`x86_64`) cleanly installable for local CPU tests/annotation (`torch==2.2.2`, `numpy<2`, `transformers>=4.56.0,<5.0.0`), dev dependencies (`pytest`, `ruff`), and `ruff` config (`line-length = 100`), with **no** `scikit-learn` or SAM/SAM2 dependencies.
-- [ ] `.gitignore` excludes `.venv/`, `Seal-Vid/`, `data/`, `artifacts/`, `.env`, `__pycache__/`, `*.pt`, `.pytest_cache/`, and `.ruff_cache/`.
-- [ ] `src/seal_tracker/config.py` defines `Point`, `SealDetection`, `COLOR_MASK_BGR = (204, 184, 0)`, `MASK_ALPHA = 0.35`, `COLOR_HEAD_BGR = (0, 0, 255)`, `COLOR_TAIL_BGR = (0, 255, 0)`, `COLOR_FLIPPER_BGR = (255, 0, 0)`, and typed `@dataclass` configs for backbone (defaulting to `facebook/dinov3-vith16plus-pretrain-lvd1689m`, `dtype="bfloat16"`, `attn_implementation="sdpa"`), heads, training, inference, and rendering.
-- [ ] `uv run python -m seal_tracker.cli --help` displays the four subcommands (`extract-frames`, `annotate`, `train`, `predict`).
+- [x] `pyproject.toml` defines `seal-tracker` (`src/` layout), runtime dependencies (`torch`, `transformers>=4.56.0`, `accelerate`, `opencv-python`, `numpy`, `pillow`) with platform markers keeping Linux/Colab on the latest CUDA stack (`torch>=2.6`, latest `transformers` v5.x) and Intel macOS (`darwin`/`x86_64`) cleanly installable for local CPU tests/annotation (`torch==2.2.2`, `numpy<2`, `transformers>=4.56.0,<5.0.0`), dev dependencies (`pytest`, `ruff`), and `ruff` config (`line-length = 100`), with **no** `scikit-learn` or SAM/SAM2 dependencies.
+- [x] `.gitignore` excludes `.venv/`, `Seal-Vid/`, `data/`, `artifacts/`, `.env`, `__pycache__/`, `*.pt`, `.pytest_cache/`, and `.ruff_cache/`.
+- [x] `src/seal_tracker/config.py` defines `Point`, `SealDetection`, `COLOR_MASK_BGR = (204, 184, 0)`, `MASK_ALPHA = 0.35`, `COLOR_HEAD_BGR = (0, 0, 255)`, `COLOR_TAIL_BGR = (0, 255, 0)`, `COLOR_FLIPPER_BGR = (255, 0, 0)`, and typed `@dataclass` configs for backbone (defaulting to `facebook/dinov3-vith16plus-pretrain-lvd1689m`, `dtype="bfloat16"`, `attn_implementation="sdpa"`), heads, training, inference, and rendering.
+- [x] `uv run python -m seal_tracker.cli --help` displays the four subcommands (`extract-frames`, `annotate`, `train`, `predict`).
 
 **Verification:**
-- [ ] Tests pass: `uv run python -m seal_tracker.cli --help` exits 0
-- [ ] Build succeeds: `uv sync` and `uv run ruff check src/` exit 0
-- [ ] Manual check: Verify `git status --ignored` confirms `Seal-Vid/` and `.venv/` are ignored and no `scikit-learn`/SAM packages exist in `uv.lock`
+- [x] Tests pass: `uv run python -m seal_tracker.cli --help` exits 0
+- [x] Build succeeds: `uv sync` and `uv run ruff check src/` exit 0
+- [x] Manual check: Verify `git status --ignored` confirms `Seal-Vid/` and `.venv/` are ignored and no `scikit-learn`/SAM packages exist in `uv.lock`
 
 **Dependencies:** None
 

@@ -49,7 +49,7 @@ Task 1: Package scaffold, config dataclasses & CLI skeleton
 Detailed task specifications (acceptance criteria, verification commands, dependencies, files touched, and scope) are recorded in [`tasks/todo.md`](./todo.md).
 
 ### Phase 1: Foundation & Video I/O
-- [ ] Task 1: Scaffold package configuration and CLI entrypoints
+- [x] Task 1: Scaffold package configuration and CLI entrypoints
 - [ ] Task 2: Implement native-resolution video I/O module
 
 ### Checkpoint 1: Foundation & Frame Extraction
