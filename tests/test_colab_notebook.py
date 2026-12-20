@@ -44,8 +44,14 @@ def test_colab_notebook_is_valid_json_thin_runner_without_hardcoded_tokens() -> 
     assert "def render_frame" not in joined
     assert re.search(r"hf_[A-Za-z0-9]{10,}", joined) is None
 
-    # Preview cell guards against empty output directory before calling plt.subplots
+    # Preview cell guards against missing or empty output directory before calling plt.subplots
+    assert "OUTPUTS_DIR.is_dir()" in joined
     assert "if not preview_list:" in joined
+    # Smoke test validates cv2.imread succeeded before passing frame to backbone
+    assert "sample_frame is not None" in joined
+    # Avoid colliding opencv-python-headless with Colab's preinstalled opencv-python
+    assert "opencv-python-headless" not in joined
+    assert "opencv-python" in joined
 
 
 def test_readme_documents_exact_local_and_colab_commands() -> None:
