@@ -601,3 +601,201 @@ def test_train_heads_fails_fast_on_non_finite_loss_without_writing_checkpoint(
 
     assert not ckpt_path.exists()
 
+
+def test_compute_joint_loss_does_not_inflate_mask_loss_on_zero_seal_hard_negatives() -> None:
+    # Realistic 128x224 head output grid for a 0-seal hard-negative frame
+    empty_target = torch.zeros(2, 1, 128, 224)
+    kp_target = torch.zeros(2, 3, 128, 224)
+    valid_mask = torch.ones(2, 3, 128, 224)
+
+    confident_bg_logits = torch.full_like(empty_target, -5.0)
+    false_pos_logits = torch.full_like(empty_target, 4.0)
+    kp_logits = torch.full_like(kp_target, -5.0)
+
+    cfg = TrainConfig()
+    _, bg_mask_loss, _ = compute_joint_loss(
+        confident_bg_logits, kp_logits, empty_target, kp_target, valid_mask, cfg
+    )
+    _, fp_mask_loss, _ = compute_joint_loss(
+        false_pos_logits, kp_logits, empty_target, kp_target, valid_mask, cfg
+    )
+
+    assert float(bg_mask_loss) < 0.05
+    assert float(fp_mask_loss) > 3.0
+
+    # Mixed batch (1 positive seal frame + 1 empty background frame) also stays low for good preds
+    mixed_target = torch.zeros(2, 1, 128, 224)
+    mixed_target[0, 0, 40:80, 80:140] = 1.0
+    mixed_good_logits = torch.where(mixed_target > 0.5, 5.0, -5.0)
+    _, mixed_mask_loss, _ = compute_joint_loss(
+        mixed_good_logits, kp_logits, mixed_target, kp_target, valid_mask, cfg
+    )
+    assert float(mixed_mask_loss) < 0.05
+
+
+def test_train_heads_restores_best_epoch_weights_when_later_epochs_worsen(
+    tmp_path: Path,
+) -> None:
+    torch.manual_seed(0)
+    frames_dir = tmp_path / "overfit_frames"
+    frames_dir.mkdir(parents=True)
+
+    # Identical visual input across 2 frames with opposite targets (full-frame seal vs empty)
+    # so whichever lands in train vs val, overfitting train degrades val loss after epoch 1.
+    img = np.full((96, 160, 3), 100, dtype=np.uint8)
+    assert cv2.imwrite(str(frames_dir / "0000_full.png"), img)
+    assert cv2.imwrite(str(frames_dir / "0001_empty.png"), img)
+    frame_anns = [
+        FrameAnnotation(
+            frame="0000_full.png",
+            width=160,
+            height=96,
+            seals=(
+                SealAnnotation(
+                    polygon=((0, 0), (159, 0), (159, 95), (0, 95)),
+                    head=(30, 48),
+                    tail=(130, 48),
+                    flippers=(),
+                ),
+            ),
+        ),
+        FrameAnnotation(frame="0001_empty.png", width=160, height=96, seals=()),
+    ]
+
+    ann_path = tmp_path / "overfit_annotations.json"
+    save_annotations(AnnotationDataset(frames=tuple(frame_anns)), ann_path)
+
+    backbone = FrozenDinoV3Backbone.from_model(
+        _DummyTinyViT(hidden_size=24, patch_size=16),
+        config=BackboneConfig(
+            model_id="dummy/overfit",
+            max_long_side=160,
+            device="cpu",
+            dtype="float32",
+        ),
+    )
+    train_cfg = TrainConfig(
+        epochs=8,
+        batch_size=2,
+        learning_rate=5e-2,
+        val_split=0.5,
+        seed=0,
+        enable_hflip=False,
+        enable_vflip=False,
+        cache_dir=str(tmp_path / "overfit_cache"),
+    )
+    head_cfg = HeadConfig(proj_dim=16, hidden_dim=16, dropout=0.0, upsample_factor=2)
+    ckpt_path = tmp_path / "best_heads.pt"
+
+    result = train_heads(
+        frames_dir=frames_dir,
+        annotations_path=ann_path,
+        out_path=ckpt_path,
+        backbone=backbone,
+        train_config=train_cfg,
+        head_config=head_cfg,
+        verbose=False,
+    )
+
+    final_val_loss = result.history[-1]["val_loss"]
+    assert result.best_epoch < train_cfg.epochs
+    assert final_val_loss > result.best_loss + 0.05
+
+    # Re-evaluate reloaded checkpoint on the held-out validation frame to verify exact rollback
+    from seal_tracker.train import _split_frame_annotations
+
+    _, val_anns = _split_frame_annotations(
+        frame_anns, val_split=train_cfg.val_split, seed=train_cfg.seed
+    )
+    assert len(val_anns) == 1
+    reloaded, _ = load_checkpoint(ckpt_path, map_location="cpu")
+    reloaded.eval()
+    with torch.no_grad():
+        feats = backbone.extract_patch_features([img])
+        preds = reloaded(feats)
+        hp, wp = int(feats.shape[2]), int(feats.shape[3])
+        m_t, k_t, v_t = build_frame_targets(
+            val_anns[0],
+            out_hw=(hp * head_cfg.upsample_factor, wp * head_cfg.upsample_factor),
+            heatmap_sigma=train_cfg.heatmap_sigma,
+        )
+        reloaded_val_loss, _, _ = compute_joint_loss(
+            preds.mask_logits,
+            preds.keypoint_logits,
+            m_t.unsqueeze(0),
+            k_t.unsqueeze(0),
+            v_t.unsqueeze(0),
+            train_cfg,
+        )
+
+    assert float(reloaded_val_loss) == pytest.approx(result.best_loss, rel=1e-2)
+    assert float(reloaded_val_loss) < final_val_loss
+
+
+def test_cli_train_validates_inputs_before_loading_backbone(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from seal_tracker.cli import main
+
+    def _forbid_backbone_load(_cfg: BackboneConfig) -> FrozenDinoV3Backbone:
+        raise AssertionError("Backbone must not be downloaded before validating training inputs")
+
+    monkeypatch.setattr(
+        FrozenDinoV3Backbone,
+        "from_pretrained",
+        staticmethod(_forbid_backbone_load),
+    )
+
+    frames_dir = tmp_path / "frames"
+    frames_dir.mkdir()
+
+    # 1. Missing --annotations fails fast without loading backbone
+    code_missing_ann = main(
+        [
+            "train",
+            "--frames-dir",
+            str(frames_dir),
+            "--annotations",
+            str(tmp_path / "missing.json"),
+            "--out",
+            str(tmp_path / "heads.pt"),
+        ]
+    )
+    assert code_missing_ann == 1
+    assert "not found" in capsys.readouterr().err
+
+    # 2. Missing --frames-dir fails fast without loading backbone
+    empty_ann = tmp_path / "empty.json"
+    save_annotations(AnnotationDataset(frames=()), empty_ann)
+    code_missing_dir = main(
+        [
+            "train",
+            "--frames-dir",
+            str(tmp_path / "no-such-frames-dir"),
+            "--annotations",
+            str(empty_ann),
+            "--out",
+            str(tmp_path / "heads.pt"),
+        ]
+    )
+    assert code_missing_dir == 1
+    assert "does not exist" in capsys.readouterr().err
+
+    # 3. Empty annotations dataset fails fast without loading backbone
+    code_empty_ds = main(
+        [
+            "train",
+            "--frames-dir",
+            str(frames_dir),
+            "--annotations",
+            str(empty_ann),
+            "--out",
+            str(tmp_path / "heads.pt"),
+        ]
+    )
+    assert code_empty_ds == 1
+    assert "zero frames" in capsys.readouterr().err
+
+

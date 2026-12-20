@@ -19,6 +19,7 @@ import torch.nn.functional as F
 from torch import Tensor, nn
 
 from seal_tracker.annotate import (
+    AnnotationDataset,
     FrameAnnotation,
     SealAnnotation,
     load_annotations,
@@ -205,9 +206,15 @@ def compute_joint_loss(
     """Compute joint `(total_loss, mask_loss, keypoint_loss)` for connected Mask + Keypoint."""
     bce_mask = F.binary_cross_entropy_with_logits(mask_logits, mask_target)
     mask_probs = torch.sigmoid(mask_logits)
-    intersection = (mask_probs * mask_target).sum(dim=(1, 2, 3))
-    denom = mask_probs.sum(dim=(1, 2, 3)) + mask_target.sum(dim=(1, 2, 3))
-    dice_loss = (1.0 - (2.0 * intersection + 1.0) / (denom + 1.0)).mean()
+    target_sum = mask_target.sum(dim=(1, 2, 3))
+    has_fg = target_sum > 0.0
+    if bool(has_fg.any()):
+        intersection = (mask_probs * mask_target).sum(dim=(1, 2, 3))
+        denom = mask_probs.sum(dim=(1, 2, 3)) + target_sum
+        per_sample_dice = 1.0 - (2.0 * intersection + 1.0) / (denom + 1.0)
+        dice_loss = per_sample_dice[has_fg].mean()
+    else:
+        dice_loss = mask_probs.new_tensor(0.0)
     mask_loss = bce_mask + dice_loss
 
     raw_kp_bce = F.binary_cross_entropy_with_logits(
@@ -344,6 +351,23 @@ def _extract_cached_samples(
     return samples
 
 
+def _validate_training_inputs(
+    frames_dir: Path | str,
+    annotations_path: Path | str,
+) -> tuple[Path, AnnotationDataset]:
+    frames_root = Path(frames_dir)
+    if not frames_root.is_dir():
+        raise FileNotFoundError(f"Frames directory does not exist: {frames_root}")
+    dataset = load_annotations(annotations_path)
+    if not dataset.frames:
+        raise ValueError(f"Annotation dataset in {annotations_path} contains zero frames")
+    for frame_ann in dataset.frames:
+        frame_path = frames_root / frame_ann.frame
+        if not frame_path.is_file():
+            raise FileNotFoundError(f"Annotated frame image not found: {frame_path}")
+    return frames_root, dataset
+
+
 def train_heads(
     *,
     frames_dir: Path | str,
@@ -361,11 +385,7 @@ def train_heads(
     if isinstance(backbone, nn.Module):
         assert_backbone_frozen(backbone)
 
-    dataset = load_annotations(annotations_path)
-    if not dataset.frames:
-        raise ValueError(f"Annotation dataset in {annotations_path} contains zero frames")
-
-    frames_root = Path(frames_dir)
+    frames_root, dataset = _validate_training_inputs(frames_dir, annotations_path)
     train_anns, val_anns = _split_frame_annotations(
         dataset.frames,
         val_split=t_cfg.val_split,
@@ -571,6 +591,7 @@ def handle_train(args: argparse.Namespace) -> int:
             learning_rate=args.lr,
             cache_dir=str(args.cache_dir),
         )
+        _validate_training_inputs(args.frames_dir, args.annotations)
         backbone = FrozenDinoV3Backbone.from_pretrained(backbone_cfg)
         result = train_heads(
             frames_dir=args.frames_dir,
