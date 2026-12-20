@@ -238,3 +238,100 @@ def test_resolve_device_and_dtype_falls_back_to_float32_on_cpu() -> None:
     device, dtype = resolve_device_and_dtype(BackboneConfig(device="cpu", dtype="bfloat16"))
     assert device == torch.device("cpu")
     assert dtype == torch.float32
+
+
+def test_from_pretrained_passes_dtype_first_and_falls_back_to_torch_dtype(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    class _ModernAutoModel:
+        @staticmethod
+        def from_pretrained(model_id: str, **kwargs: object) -> _FakeDinoV3Model:
+            calls.append(dict(kwargs))
+            return _FakeDinoV3Model(hidden_size=32, patch_size=16, num_register_tokens=4)
+
+    class _MockAutoProcessor:
+        @staticmethod
+        def from_pretrained(model_id: str, **kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(
+                image_mean=[0.485, 0.456, 0.406],
+                image_std=[0.229, 0.224, 0.225],
+            )
+
+    monkeypatch.setitem(
+        sys.modules,
+        "transformers",
+        SimpleNamespace(AutoModel=_ModernAutoModel, AutoImageProcessor=_MockAutoProcessor),
+    )
+    cfg = BackboneConfig(model_id="facebook/dinov3-vith16plus-pretrain-lvd1689m", device="cpu")
+    FrozenDinoV3Backbone.from_pretrained(cfg)
+    assert len(calls) == 1
+    assert "dtype" in calls[0]
+    assert "torch_dtype" not in calls[0]
+
+    # Legacy signature rejecting `dtype` falls back cleanly to `torch_dtype`
+    legacy_calls: list[dict[str, object]] = []
+
+    class _LegacyAutoModel:
+        @staticmethod
+        def from_pretrained(model_id: str, **kwargs: object) -> _FakeDinoV3Model:
+            legacy_calls.append(dict(kwargs))
+            if "dtype" in kwargs:
+                raise TypeError("from_pretrained() got an unexpected keyword argument 'dtype'")
+            return _FakeDinoV3Model(hidden_size=32, patch_size=16, num_register_tokens=4)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "transformers",
+        SimpleNamespace(AutoModel=_LegacyAutoModel, AutoImageProcessor=_MockAutoProcessor),
+    )
+    FrozenDinoV3Backbone.from_pretrained(cfg)
+    assert len(legacy_calls) == 2
+    assert "torch_dtype" in legacy_calls[1]
+
+
+def test_from_pretrained_does_not_misclassify_non_auth_token_errors_and_warns_on_processor_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _FailingProcessor:
+        @staticmethod
+        def from_pretrained(model_id: str, **kwargs: object) -> SimpleNamespace:
+            raise ValueError("unexpected preprocessor_config schema")
+
+    class _TokenKeywordErrorModel:
+        @staticmethod
+        def from_pretrained(model_id: str, **kwargs: object) -> _FakeDinoV3Model:
+            raise ValueError("invalid num_register_tokens in config")
+
+    class _WorkingAutoModel:
+        @staticmethod
+        def from_pretrained(model_id: str, **kwargs: object) -> _FakeDinoV3Model:
+            return _FakeDinoV3Model(hidden_size=32, patch_size=16, num_register_tokens=4)
+
+    cfg = BackboneConfig(model_id="facebook/dinov3-vith16plus-pretrain-lvd1689m", device="cpu")
+
+    # Non-auth model error containing the word "tokens" must not be rewritten as an HF_TOKEN error
+    monkeypatch.setitem(
+        sys.modules,
+        "transformers",
+        SimpleNamespace(
+            AutoModel=_TokenKeywordErrorModel,
+            AutoImageProcessor=_FailingProcessor,
+        ),
+    )
+    with pytest.warns(RuntimeWarning, match="AutoImageProcessor"), pytest.raises(
+        ValueError, match="num_register_tokens"
+    ):
+        FrozenDinoV3Backbone.from_pretrained(cfg)
+
+    # Non-auth processor failure emits a warning when falling back to ImageNet normalization
+    monkeypatch.setitem(
+        sys.modules,
+        "transformers",
+        SimpleNamespace(AutoModel=_WorkingAutoModel, AutoImageProcessor=_FailingProcessor),
+    )
+    with pytest.warns(RuntimeWarning, match="AutoImageProcessor"):
+        backbone = FrozenDinoV3Backbone.from_pretrained(cfg)
+    assert backbone.image_mean == (0.485, 0.456, 0.406)
+

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
-import tempfile
+import warnings
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -15,6 +15,7 @@ import numpy as np
 import torch
 from torch import Tensor, nn
 
+from seal_tracker._io import atomic_write_path
 from seal_tracker.config import BackboneConfig
 
 DEFAULT_IMAGE_MEAN: tuple[float, float, float] = (0.485, 0.456, 0.406)
@@ -152,10 +153,25 @@ def assert_backbone_frozen(backbone: nn.Module) -> None:
 
 
 def _is_auth_error(exc: Exception) -> bool:
+    if type(exc).__name__ == "GatedRepoError":
+        return True
+    response = getattr(exc, "response", None)
+    if getattr(response, "status_code", None) in (401, 403):
+        return True
     msg = str(exc).lower()
     return any(
-        token in msg
-        for token in ("401", "403", "gated", "unauthorized", "access to model", "token")
+        phrase in msg
+        for phrase in (
+            "401",
+            "403",
+            "gated",
+            "unauthorized",
+            "access to model",
+            "hf_token",
+            "access token",
+            "invalid token",
+            "authentication",
+        )
     )
 
 
@@ -270,19 +286,25 @@ class FrozenDinoV3Backbone(nn.Module):
                     "Set the HF_TOKEN environment variable (or Colab Secret 'HF_TOKEN') using an "
                     "approved Hugging Face access token."
                 ) from exc
+            warnings.warn(
+                f"AutoImageProcessor.from_pretrained({cfg.model_id!r}) failed ({exc}); "
+                "falling back to default ImageNet normalization statistics.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
         load_kwargs: dict[str, Any] = {
             "token": hf_token,
             "attn_implementation": cfg.attn_implementation,
-            "torch_dtype": dtype,
+            "dtype": dtype,
         }
         try:
             try:
                 model = AutoModel.from_pretrained(cfg.model_id, **load_kwargs)
             except TypeError as type_exc:
-                if "torch_dtype" in str(type_exc):
-                    load_kwargs.pop("torch_dtype", None)
-                    load_kwargs["dtype"] = dtype
+                if "dtype" in str(type_exc):
+                    load_kwargs.pop("dtype", None)
+                    load_kwargs["torch_dtype"] = dtype
                     model = AutoModel.from_pretrained(cfg.model_id, **load_kwargs)
                 else:
                     raise
@@ -385,18 +407,5 @@ class FeatureCache:
                 return cached
 
         computed = compute_fn().detach().to(device="cpu", dtype=self.storage_dtype).contiguous()
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            dir=str(self.cache_dir),
-        )
-        os.close(fd)
-        try:
-            torch.save(computed, tmp_name)
-            os.replace(tmp_name, path)
-        except Exception:
-            if os.path.exists(tmp_name):
-                os.unlink(tmp_name)
-            raise
+        atomic_write_path(path, lambda tmp_path: torch.save(computed, tmp_path))
         return computed
