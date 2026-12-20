@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from seal_tracker._io import atomic_write_path
 from seal_tracker.backbone import (
     FrozenDinoV3Backbone,
     PatchBackbone,
@@ -64,11 +66,12 @@ def _extract_single_peak(
     threshold: float,
     offset_xy: tuple[int, int],
 ) -> Point | None:
-    masked = np.where(comp_mask_crop, heatmap_crop, -1.0)
+    finite_mask = comp_mask_crop & np.isfinite(heatmap_crop)
+    masked = np.where(finite_mask, heatmap_crop, -1.0)
     best_val = float(masked.max())
-    if best_val <= 0.0 or best_val < threshold:
+    if not (math.isfinite(best_val) and best_val > 0.0 and best_val >= threshold):
         return None
-    peak_ys, peak_xs = np.nonzero(comp_mask_crop & (masked == best_val))
+    peak_ys, peak_xs = np.nonzero(finite_mask & (masked == best_val))
     rel_x, rel_y = _select_plateau_center(peak_xs, peak_ys)
     return (offset_xy[0] + rel_x, offset_xy[1] + rel_y)
 
@@ -84,14 +87,15 @@ def _extract_multi_peaks(
     if max_peaks <= 0:
         return ()
 
-    masked = np.where(comp_mask_crop, heatmap_crop, 0.0).astype(np.float32)
+    finite_mask = comp_mask_crop & np.isfinite(heatmap_crop)
+    masked = np.where(finite_mask, heatmap_crop, 0.0).astype(np.float32)
     max_val = float(masked.max())
-    if max_val <= 0.0 or max_val < threshold:
+    if not (math.isfinite(max_val) and max_val > 0.0 and max_val >= threshold):
         return ()
 
     kernel = np.ones((3, 3), dtype=np.uint8)
     dilated = cv2.dilate(masked, kernel)
-    is_peak = comp_mask_crop & (masked > 0.0) & (masked >= threshold) & (masked >= dilated)
+    is_peak = finite_mask & (masked > 0.0) & (masked >= threshold) & (masked >= dilated)
     if not is_peak.any():
         return ()
 
@@ -297,44 +301,52 @@ class SealVideoPredictor:
             )
         meta = inspect_video(in_path)
 
-        writer: cv2.VideoWriter | None = None
-        batch_frames: list[np.ndarray] = []
         width = meta.width
         height = meta.height
         frame_count = 0
         total_detections = 0
-        succeeded = False
 
-        def _flush_batch() -> None:
-            nonlocal writer, width, height, frame_count, total_detections
-            if not batch_frames:
-                return
-            detections_batch = self.predict_frames(batch_frames)
-            if writer is None:
-                height, width = int(batch_frames[0].shape[0]), int(batch_frames[0].shape[1])
-                writer = open_video_writer(out_path, width=width, height=height, fps=meta.fps)
-            for frame_bgr, dets in zip(batch_frames, detections_batch, strict=True):
-                rendered = render_frame(frame_bgr, dets, self.render_config)
-                writer.write(rendered)
-                total_detections += len(dets)
-                frame_count += 1
-            batch_frames.clear()
+        def _write_video(tmp_mp4: Path) -> None:
+            nonlocal width, height, frame_count, total_detections
+            writer: cv2.VideoWriter | None = None
+            batch_frames: list[np.ndarray] = []
+            expected_shape: tuple[int, ...] | None = None
 
-        try:
-            for _idx, frame_bgr in iter_video_frames(in_path):
-                # Flush early if a stream ever changes frame shape mid-file.
-                if batch_frames and frame_bgr.shape != batch_frames[0].shape:
-                    _flush_batch()
-                batch_frames.append(frame_bgr)
-                if len(batch_frames) >= self.inference_config.batch_size:
-                    _flush_batch()
-            _flush_batch()
-            succeeded = True
-        finally:
-            if writer is not None:
-                writer.release()
-                if not succeeded and out_path.exists():
-                    out_path.unlink()
+            def _flush_batch() -> None:
+                nonlocal writer, width, height, frame_count, total_detections
+                if not batch_frames:
+                    return
+                detections_batch = self.predict_frames(batch_frames)
+                if writer is None:
+                    height, width = int(batch_frames[0].shape[0]), int(batch_frames[0].shape[1])
+                    writer = open_video_writer(tmp_mp4, width=width, height=height, fps=meta.fps)
+                for frame_bgr, dets in zip(batch_frames, detections_batch, strict=True):
+                    rendered = render_frame(frame_bgr, dets, self.render_config)
+                    writer.write(rendered)
+                    total_detections += len(dets)
+                    frame_count += 1
+                batch_frames.clear()
+
+            try:
+                for _idx, frame_bgr in iter_video_frames(in_path):
+                    if expected_shape is None:
+                        expected_shape = frame_bgr.shape
+                    elif frame_bgr.shape != expected_shape:
+                        raise RuntimeError(
+                            f"Video {in_path} changed frame dimensions mid-stream from "
+                            f"{expected_shape} to {frame_bgr.shape}"
+                        )
+                    batch_frames.append(frame_bgr)
+                    if len(batch_frames) >= self.inference_config.batch_size:
+                        _flush_batch()
+                _flush_batch()
+                if writer is None:
+                    raise RuntimeError(f"Video yielded zero decodable frames: {in_path}")
+            finally:
+                if writer is not None:
+                    writer.release()
+
+        atomic_write_path(out_path, _write_video, suffix=".mp4")
 
         return VideoPredictionSummary(
             input_path=in_path,

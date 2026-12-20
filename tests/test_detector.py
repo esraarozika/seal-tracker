@@ -422,3 +422,96 @@ def test_predictor_validates_channel_mismatch_eagerly_and_leaves_no_corrupt_mp4(
         predictor.predict_video(clip, out_mp4)
     assert not out_mp4.exists()
 
+
+def test_postprocess_ignores_nan_values_in_keypoint_heatmaps() -> None:
+    h, w = 96, 128
+    mask_probs = np.zeros((h, w), dtype=np.float32)
+    mask_probs[20:70, 20:100] = 0.9
+    kp = np.zeros((3, h, w), dtype=np.float32)
+    kp[0, 40, 50] = np.nan
+    kp[1, 40, 80] = np.nan
+    kp[2, 55, 60] = np.nan
+
+    dets = postprocess_predictions(mask_probs, kp, target_size=(h, w))
+
+    assert len(dets) == 1
+    assert dets[0].head is None
+    assert dets[0].tail is None
+    assert dets[0].flippers == ()
+
+
+def test_predictor_rejects_midstream_frame_shape_change_without_corrupting_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from seal_tracker import detector as detector_mod
+
+    clip = tmp_path / "clip.mp4"
+    _write_test_clip(clip, width=160, height=96, fps=24.0, num_frames=3)
+
+    backbone = FrozenDinoV3Backbone.from_model(
+        _DummyBackboneModel(hidden_size=24),
+        config=BackboneConfig(max_long_side=160, device="cpu", dtype="float32"),
+    )
+    heads = SealHeads(in_channels=24, config=HeadConfig(proj_dim=16, hidden_dim=16))
+    predictor = SealVideoPredictor(
+        backbone=backbone,
+        heads=heads,
+        inference_config=InferenceConfig(batch_size=2),
+    )
+
+    def _changing_shape_iter(_path: Path | str):
+        yield 0, np.full((96, 160, 3), 80, dtype=np.uint8)
+        yield 1, np.full((96, 160, 3), 80, dtype=np.uint8)
+        yield 2, np.full((120, 200, 3), 80, dtype=np.uint8)
+
+    monkeypatch.setattr(detector_mod, "iter_video_frames", _changing_shape_iter)
+
+    out_mp4 = tmp_path / "out.mp4"
+    with pytest.raises(RuntimeError, match="shape|dimensions"):
+        predictor.predict_video(clip, out_mp4)
+    assert not out_mp4.exists()
+    assert list(tmp_path.glob("*.tmp*")) == []
+
+
+def test_predictor_preserves_existing_output_mp4_when_rerun_fails_midway(
+    tmp_path: Path,
+) -> None:
+    clip = tmp_path / "clip.mp4"
+    _write_test_clip(clip, width=160, height=96, fps=24.0, num_frames=4)
+
+    out_dir = tmp_path / "outputs"
+    out_dir.mkdir()
+    out_mp4 = out_dir / "clip.mp4"
+    sentinel_bytes = b"previously-valid-mp4-contents"
+    out_mp4.write_bytes(sentinel_bytes)
+
+    backbone = FrozenDinoV3Backbone.from_model(
+        _DummyBackboneModel(hidden_size=24),
+        config=BackboneConfig(max_long_side=160, device="cpu", dtype="float32"),
+    )
+    heads = SealHeads(in_channels=24, config=HeadConfig(proj_dim=16, hidden_dim=16))
+    predictor = SealVideoPredictor(
+        backbone=backbone,
+        heads=heads,
+        inference_config=InferenceConfig(batch_size=2),
+    )
+
+    orig_predict_frames = predictor.predict_frames
+    calls = 0
+
+    def _fail_on_second_batch(frames: object) -> list[list[object]]:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("simulated OOM on batch 2")
+        return orig_predict_frames(frames)  # type: ignore[arg-type]
+
+    predictor.predict_frames = _fail_on_second_batch  # type: ignore[method-assign]
+
+    with pytest.raises(RuntimeError, match="batch 2"):
+        predictor.predict_video(clip, out_mp4)
+
+    assert out_mp4.read_bytes() == sentinel_bytes
+    assert [p.name for p in out_dir.iterdir()] == ["clip.mp4"]
+
