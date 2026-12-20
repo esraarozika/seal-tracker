@@ -46,7 +46,7 @@ uv run ruff check src/ tests/
 
 ## Google Colab GPU Workflow (Training & Held-Out Video Inference)
 
-Open [`notebooks/run_colab.ipynb`](./notebooks/run_colab.ipynb) in Google Colab (L4 or A100 GPU), add your Hugging Face token as a Colab Secret named `HF_TOKEN`, and run the cells in order.
+Open [`notebooks/run_colab.ipynb`](./notebooks/run_colab.ipynb) in Google Colab (L4 or A100 GPU), add Colab Secrets named `GH_TOKEN` (GitHub PAT with read access to this private repo) and `HF_TOKEN` (approved Hugging Face token), and run the cells in order.
 
 Equivalent CLI commands executed by the notebook:
 
