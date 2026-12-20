@@ -400,7 +400,14 @@ def _plan_video_outputs(
     if not videos:
         raise ValueError(f"No MP4 videos found to process under: {source}")
 
-    single_file_target = source.is_file() and target.suffix.lower() == ".mp4"
+    single_file_target = (
+        source.is_file() and target.suffix.lower() == ".mp4" and not target.is_dir()
+    )
+    if not single_file_target and target.exists() and not target.is_dir():
+        raise ValueError(
+            "Output path must be a directory (or an .mp4 file for single-video input), "
+            f"got existing file: {target}"
+        )
     video_pairs = [
         (video, target if single_file_target else (target / video.name))
         for video in videos
@@ -418,7 +425,7 @@ def handle_predict(args: argparse.Namespace) -> int:
     try:
         heads, meta = load_checkpoint(args.checkpoint, map_location="cpu")
         _plan_video_outputs(args.input, args.out, exclude=args.exclude)
-        model_id = args.backbone or str(meta["backbone_model_id"])
+        model_id = args.backbone if args.backbone is not None else str(meta["backbone_model_id"])
         max_long_side = int(meta["backbone_max_long_side"])
         backbone_cfg = BackboneConfig(model_id=model_id, max_long_side=max_long_side)
         backbone = FrozenDinoV3Backbone.from_pretrained(backbone_cfg)

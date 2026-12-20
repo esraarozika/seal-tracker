@@ -357,7 +357,12 @@ def _extract_cached_samples(
 def _validate_training_inputs(
     frames_dir: Path | str,
     annotations_path: Path | str,
+    out_path: Path | str | None = None,
 ) -> tuple[Path, AnnotationDataset]:
+    if out_path is not None and Path(out_path).is_dir():
+        raise ValueError(
+            f"Checkpoint output path must be a file path, got directory: {out_path}"
+        )
     frames_root = Path(frames_dir)
     if not frames_root.is_dir():
         raise FileNotFoundError(f"Frames directory does not exist: {frames_root}")
@@ -388,7 +393,7 @@ def train_heads(
     if isinstance(backbone, nn.Module):
         assert_backbone_frozen(backbone)
 
-    frames_root, dataset = _validate_training_inputs(frames_dir, annotations_path)
+    frames_root, dataset = _validate_training_inputs(frames_dir, annotations_path, out_path)
     train_anns, val_anns = _split_frame_annotations(
         dataset.frames,
         val_split=t_cfg.val_split,
@@ -594,7 +599,7 @@ def handle_train(args: argparse.Namespace) -> int:
             learning_rate=args.lr,
             cache_dir=str(args.cache_dir),
         )
-        _validate_training_inputs(args.frames_dir, args.annotations)
+        _validate_training_inputs(args.frames_dir, args.annotations, args.out)
         backbone = FrozenDinoV3Backbone.from_pretrained(backbone_cfg)
         result = train_heads(
             frames_dir=args.frames_dir,

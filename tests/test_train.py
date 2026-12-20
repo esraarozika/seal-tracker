@@ -831,4 +831,22 @@ def test_cli_train_validates_inputs_before_loading_backbone(
     assert code_empty_ds == 1
     assert "zero frames" in capsys.readouterr().err
 
+    # 4. Existing directory passed as --out fails fast without loading backbone
+    valid_frames_dir, valid_ann = _make_synthetic_dataset(tmp_path / "valid_ds")
+    existing_out_dir = tmp_path / "out_is_dir"
+    existing_out_dir.mkdir()
+    code_out_dir = main(
+        [
+            "train",
+            "--frames-dir",
+            str(valid_frames_dir),
+            "--annotations",
+            str(valid_ann),
+            "--out",
+            str(existing_out_dir),
+        ]
+    )
+    assert code_out_dir == 1
+    assert "directory" in capsys.readouterr().err
+
 

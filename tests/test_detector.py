@@ -625,4 +625,38 @@ def test_cli_predict_validates_inputs_before_loading_backbone(
     assert code_inplace == 1
     assert "same" in capsys.readouterr().err
 
+    # 3. Directory --input paired with an existing regular file --out fails fast before backbone
+    existing_file = tmp_path / "existing.mp4"
+    existing_file.write_bytes(b"not-a-dir")
+    code_out_is_file = main(
+        [
+            "predict",
+            "--input",
+            str(vid_dir),
+            "--checkpoint",
+            str(ckpt_path),
+            "--out",
+            str(existing_file),
+        ]
+    )
+    assert code_out_is_file == 1
+    assert "directory" in capsys.readouterr().err
+
+    # 4. Explicit empty --backbone "" fails fast instead of silently falling back to metadata
+    code_empty_backbone = main(
+        [
+            "predict",
+            "--input",
+            str(vid_dir),
+            "--checkpoint",
+            str(ckpt_path),
+            "--out",
+            str(tmp_path / "outputs_empty_bb"),
+            "--backbone",
+            "",
+        ]
+    )
+    assert code_empty_backbone == 1
+    assert "model_id" in capsys.readouterr().err
+
 
