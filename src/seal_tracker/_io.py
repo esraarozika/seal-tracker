@@ -10,20 +10,25 @@ from pathlib import Path
 from typing import Any
 
 
-def atomic_write_path(path: Path | str, write_fn: Callable[[Path], None]) -> None:
+def atomic_write_path(
+    path: Path | str,
+    write_fn: Callable[[Path], None],
+    *,
+    suffix: str = ".tmp",
+) -> None:
     """Write via a sibling temp file and atomically replace `path`."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{target.name}.",
-        suffix=".tmp",
+        suffix=suffix,
         dir=str(target.parent),
     )
     os.close(fd)
     try:
         write_fn(Path(tmp_name))
         os.replace(tmp_name, target)
-    except Exception:
+    except BaseException:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
         raise
@@ -43,7 +48,7 @@ def atomic_write_json(path: Path | str, payload: Mapping[str, Any]) -> None:
             json.dump(payload, handle, indent=2)
             handle.write("\n")
         os.replace(tmp_name, target)
-    except Exception:
+    except BaseException:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
         raise
