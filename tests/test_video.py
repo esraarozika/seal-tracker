@@ -208,3 +208,33 @@ def test_cli_extract_frames_runs_end_to_end(tmp_path: Path) -> None:
     pngs = sorted(out_dir.glob("*.png"))
     assert len(pngs) == 6
     assert (out_dir / "manifest.json").is_file()
+
+
+def test_extract_frames_manifest_records_actual_extracted_count_when_stream_truncates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from seal_tracker import video as video_mod
+
+    vid = tmp_path / "clip.mp4"
+    _create_synthetic_video(vid, width=160, height=96, fps=24.0, num_frames=10)
+
+    # Simulate a stream where read() stops after 2 frames despite 10 reported frames
+    orig_iter = video_mod.iter_video_frames
+
+    def _truncated_iter(path: Path | str):
+        for idx, frame in orig_iter(path):
+            if idx >= 2:
+                break
+            yield idx, frame
+
+    monkeypatch.setattr(video_mod, "iter_video_frames", _truncated_iter)
+
+    out_dir = tmp_path / "frames_trunc"
+    records = extract_frames([vid], num_frames=5, out_dir=out_dir)
+    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+
+    assert len(records) == 1  # only frame 0 matched target indices [0, 2, 4, 7, 9]
+    assert manifest["total_frames"] == len(records)
+    assert manifest["videos"][0]["extracted_frames"] == len(records)
+

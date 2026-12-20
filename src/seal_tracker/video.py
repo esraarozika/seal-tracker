@@ -3,18 +3,17 @@
 from __future__ import annotations
 
 import argparse
-import json
 import math
-import os
 import re
 import sys
-import tempfile
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+from seal_tracker._io import atomic_write_json
 
 DEFAULT_FALLBACK_FPS: float = 30.0
 DEFAULT_VIDEO_CODECS: tuple[str, ...] = ("avc1", "mp4v")
@@ -238,20 +237,6 @@ def _sanitize_stem(stem: str) -> str:
     return cleaned or "video"
 
 
-def _write_json_atomic(path: Path, payload: dict[str, object]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2)
-            handle.write("\n")
-        os.replace(tmp_name, path)
-    except Exception:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
-
-
 def extract_frames(
     videos: Sequence[Path | str],
     num_frames: int,
@@ -273,14 +258,17 @@ def extract_frames(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     records: list[ExtractedFrameRecord] = []
+    extracted_per_video: list[int] = []
     global_idx = 0
 
     for meta, quota in zip(metas, quotas, strict=True):
         target_indices = set(sample_frame_indices(meta.frame_count, quota))
         if not target_indices:
+            extracted_per_video.append(0)
             continue
         safe_stem = _sanitize_stem(meta.path.stem)
         max_target = max(target_indices)
+        written_for_video = 0
 
         for frame_idx, frame_bgr in iter_video_frames(meta.path):
             if frame_idx in target_indices:
@@ -300,8 +288,10 @@ def extract_frames(
                     )
                 )
                 global_idx += 1
+                written_for_video += 1
             if frame_idx >= max_target:
                 break
+        extracted_per_video.append(written_for_video)
 
     manifest = {
         "schema_version": 1,
@@ -313,13 +303,13 @@ def extract_frames(
                 "height": meta.height,
                 "fps": meta.fps,
                 "frame_count": meta.frame_count,
-                "extracted_frames": quota,
+                "extracted_frames": count,
             }
-            for meta, quota in zip(metas, quotas, strict=True)
+            for meta, count in zip(metas, extracted_per_video, strict=True)
         ],
         "frames": [asdict(rec) for rec in records],
     }
-    _write_json_atomic(output_dir / manifest_name, manifest)
+    atomic_write_json(output_dir / manifest_name, manifest)
     return records
 
 

@@ -44,6 +44,9 @@ def test_colab_notebook_is_valid_json_thin_runner_without_hardcoded_tokens() -> 
     assert "def render_frame" not in joined
     assert re.search(r"hf_[A-Za-z0-9]{10,}", joined) is None
 
+    # Preview cell guards against empty output directory before calling plt.subplots
+    assert "if not preview_list:" in joined
+
 
 def test_readme_documents_exact_local_and_colab_commands() -> None:
     assert README_PATH.is_file()

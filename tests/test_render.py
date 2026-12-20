@@ -135,3 +135,19 @@ def test_render_frame_rejects_mismatched_mask_shape() -> None:
 
     with pytest.raises(ValueError, match="shape"):
         render_frame(frame, [det], RenderConfig())
+
+
+def test_render_legend_respects_zero_dot_outline_thickness() -> None:
+    frame = np.full((360, 640, 3), 100, dtype=np.uint8)
+    sentinel_outline = (0, 255, 255)
+    cfg = RenderConfig(
+        show_legend=True,
+        dot_outline_thickness=0,
+        dot_outline_color_bgr=sentinel_outline,
+    )
+    rendered = render_frame(frame, [], cfg)
+
+    # With dot_outline_thickness=0, the legend must never paint the sentinel outline color
+    matches = np.all(rendered == np.array(sentinel_outline, dtype=np.uint8), axis=-1)
+    assert not matches.any()
+

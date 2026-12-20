@@ -111,14 +111,15 @@ def draw_legend(canvas: np.ndarray, config: RenderConfig) -> None:
                 lineType=cv2.LINE_AA,
             )
         else:
-            cv2.circle(
-                canvas,
-                (cx, cy),
-                marker_r + 1,
-                config.dot_outline_color_bgr,
-                thickness=-1,
-                lineType=cv2.LINE_AA,
-            )
+            if config.dot_outline_thickness > 0:
+                cv2.circle(
+                    canvas,
+                    (cx, cy),
+                    marker_r + 1,
+                    config.dot_outline_color_bgr,
+                    thickness=-1,
+                    lineType=cv2.LINE_AA,
+                )
             cv2.circle(
                 canvas,
                 (cx, cy),
