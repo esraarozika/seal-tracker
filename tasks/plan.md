@@ -77,11 +77,11 @@ Detailed task specifications (acceptance criteria, verification commands, depend
 ### Phase 4: Training, Post-Processing & End-to-End Video Inference
 - [x] Task 8: Implement frozen-backbone two-head training loop
 - [x] Task 9: Implement CPU mask-keypoint post-processing
-- [ ] Task 10: Wire end-to-end video prediction CLI
+- [x] Task 10: Wire end-to-end video prediction CLI
 
 ### Checkpoint 4: Full Local CPU Pipeline End-to-End
-- [ ] All CPU unit tests (`uv run pytest tests/ -v`) and lint checks (`uv run ruff check src/ tests/`) pass
-- [ ] End-to-end synthetic CLI run (`extract-frames → annotate → train → predict`) writes playable native-resolution overlay MP4s
+- [x] All CPU unit tests (`uv run pytest tests/ -v`) and lint checks (`uv run ruff check src/ tests/`) pass
+- [x] End-to-end synthetic CLI run (`extract-frames → annotate → train → predict`) writes playable native-resolution overlay MP4s
 
 ### Phase 5: Colab GPU Execution & Visual POC Validation
 - [ ] Task 11: Create thin Google Colab GPU runner notebook

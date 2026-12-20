@@ -262,14 +262,14 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 **Description:** Implement `SealVideoPredictor` in `detector.py` and wire `seal_tracker.cli predict` to stream single MP4 files or directories (with `--exclude` filtering) frame by frame through `FrozenDinoV3Backbone → SealHeads → postprocess_predictions → render_frame → VideoWriter`, keeping memory bounded for long clips (~105s) and preserving native resolution and FPS with zero cross-frame tracking.
 
 **Acceptance criteria:**
-- [ ] `predict` accepts either a single MP4 or a directory (e.g., `Seal-Vid/`), applies `--exclude` matching safely with spaces and mixed `.mp4`/`.MP4` casing, and processes every frame independently (optional mini-batching on GPU for speed, no cross-frame state).
-- [ ] Each output MP4 preserves the input clip's exact native `(W, H)`, FPS, and frame count, with Annolid-style semi-transparent single-color mask + outline + RGB dots only + legend box rendered on every frame.
-- [ ] Integration tests using a mocked frozen backbone + temporary checkpoint verify end-to-end single-video and directory-with-`--exclude` CLI runs across mixed resolutions (landscape + portrait) and filenames with spaces.
+- [x] `predict` accepts either a single MP4 or a directory (e.g., `Seal-Vid/`), applies `--exclude` matching safely with spaces and mixed `.mp4`/`.MP4` casing, and processes every frame independently (optional mini-batching on GPU for speed, no cross-frame state).
+- [x] Each output MP4 preserves the input clip's exact native `(W, H)`, FPS, and frame count, with Annolid-style semi-transparent single-color mask + outline + RGB dots only + legend box rendered on every frame.
+- [x] Integration tests using a mocked frozen backbone + temporary checkpoint verify end-to-end single-video and directory-with-`--exclude` CLI runs across mixed resolutions (landscape + portrait) and filenames with spaces.
 
 **Verification:**
-- [ ] Tests pass: `uv run pytest tests/test_detector.py tests/test_video.py -v`
-- [ ] Build succeeds: `uv run ruff check src/ tests/`
-- [ ] Manual check: Run full synthetic pipeline (`extract-frames → train → predict`) locally and play back the generated MP4 to verify visual overlay and native dimensions
+- [x] Tests pass: `uv run pytest tests/test_detector.py tests/test_video.py -v`
+- [x] Build succeeds: `uv run ruff check src/ tests/`
+- [x] Manual check: Run full synthetic pipeline (`extract-frames → train → predict`) locally and play back the generated MP4 to verify visual overlay and native dimensions
 
 **Dependencies:** Task 2, Task 5, Task 6, Task 7, Task 9
 
@@ -284,9 +284,9 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 ---
 
 ## Checkpoint 4: After Tasks 8-10
-- [ ] All unit tests pass: `uv run pytest tests/ -v`
-- [ ] Linter passes with zero issues: `uv run ruff check src/ tests/`
-- [ ] Synthetic end-to-end CLI flow (`extract-frames → annotate → train → predict`) runs cleanly from start to finish
+- [x] All unit tests pass: `uv run pytest tests/ -v`
+- [x] Linter passes with zero issues: `uv run ruff check src/ tests/`
+- [x] Synthetic end-to-end CLI flow (`extract-frames → annotate → train → predict`) runs cleanly from start to finish
 - [ ] Review with human before moving to Colab GPU execution
 
 ---

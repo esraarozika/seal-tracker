@@ -9,7 +9,6 @@ import pytest
 
 from seal_tracker.cli import (
     build_parser,
-    main,
     register_annotate_subcommand,
     register_extract_frames_subcommand,
     register_predict_subcommand,
@@ -261,33 +260,3 @@ def test_predict_parses_explicit_backbone_override() -> None:
 def test_subcommand_registrars_support_runtime_type_hint_resolution(registrar: object) -> None:
     hints = typing.get_type_hints(registrar)  # type: ignore[arg-type]
     assert "subparsers" in hints
-
-
-@pytest.mark.parametrize(
-    ("command", "argv"),
-    [
-        (
-            "predict",
-            [
-                "predict",
-                "--input",
-                "Seal-Vid/",
-                "--checkpoint",
-                "artifacts/heads.pt",
-                "--out",
-                "data/outputs/",
-            ],
-        ),
-    ],
-)
-def test_unimplemented_subcommand_reports_clear_error(
-    command: str,
-    argv: list[str],
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    exit_code = main(argv)
-
-    captured = capsys.readouterr()
-    assert exit_code == 1
-    assert command in captured.err
-    assert "not implemented" in captured.err.lower()

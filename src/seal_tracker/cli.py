@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from seal_tracker.annotate import handle_annotate
 from seal_tracker.config import BackboneConfig, TrainConfig
+from seal_tracker.detector import handle_predict
 from seal_tracker.train import handle_train
 from seal_tracker.video import handle_extract_frames
 
@@ -19,14 +19,6 @@ if TYPE_CHECKING:
     SubParsers = argparse._SubParsersAction[argparse.ArgumentParser]
 else:
     SubParsers = Any
-
-
-def _unimplemented_handler(command: str) -> SubcommandHandler:
-    def _handle(_args: argparse.Namespace) -> int:
-        print(f"Error: subcommand '{command}' is not implemented yet.", file=sys.stderr)
-        return 1
-
-    return _handle
 
 
 def register_extract_frames_subcommand(subparsers: SubParsers) -> None:
@@ -176,7 +168,7 @@ def register_predict_subcommand(subparsers: SubParsers) -> None:
         default=None,
         help="Optional Hugging Face DINOv3 model ID override (defaults to checkpoint metadata).",
     )
-    parser.set_defaults(handler=_unimplemented_handler("predict"))
+    parser.set_defaults(handler=handle_predict)
 
 
 def build_parser() -> argparse.ArgumentParser:

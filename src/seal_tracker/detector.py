@@ -2,12 +2,38 @@
 
 from __future__ import annotations
 
+import argparse
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
+import torch
+from torch import nn
 
-from seal_tracker.config import InferenceConfig, Point, SealDetection
+from seal_tracker.backbone import (
+    FrozenDinoV3Backbone,
+    PatchBackbone,
+    assert_backbone_frozen,
+)
+from seal_tracker.config import (
+    BackboneConfig,
+    InferenceConfig,
+    Point,
+    RenderConfig,
+    SealDetection,
+)
+from seal_tracker.heads import SealHeads, load_checkpoint
+from seal_tracker.render import render_frame
+from seal_tracker.video import (
+    discover_videos,
+    inspect_video,
+    iter_video_frames,
+    open_video_writer,
+)
 
 
 def _to_float32_numpy(array: Any) -> np.ndarray:
@@ -180,3 +206,178 @@ def postprocess_predictions(
 
     ranked.sort(key=lambda item: (-item[0], -item[1]))
     return [det for _, _, det in ranked]
+
+
+@dataclass(frozen=True)
+class VideoPredictionSummary:
+    """Summary metadata for a rendered output overlay video."""
+
+    input_path: Path
+    output_path: Path
+    width: int
+    height: int
+    fps: float
+    frame_count: int
+    total_detections: int
+
+
+class SealVideoPredictor:
+    """Stateless, memory-bounded frame-by-frame video predictor with zero cross-frame tracking."""
+
+    def __init__(
+        self,
+        backbone: PatchBackbone,
+        heads: SealHeads,
+        *,
+        inference_config: InferenceConfig | None = None,
+        render_config: RenderConfig | None = None,
+    ) -> None:
+        if isinstance(backbone, nn.Module):
+            assert_backbone_frozen(backbone)
+
+        self.backbone = backbone
+        self.device = getattr(backbone, "device", torch.device("cpu"))
+        self.heads = heads.to(self.device)
+        self.heads.eval()
+        self.inference_config = (
+            inference_config if inference_config is not None else InferenceConfig()
+        )
+        self.render_config = render_config if render_config is not None else RenderConfig()
+
+    def predict_frames(self, frames_bgr: Sequence[np.ndarray]) -> list[list[SealDetection]]:
+        """Run independent per-frame inference on a mini-batch of same-resolution BGR frames."""
+        if not frames_bgr:
+            return []
+
+        with torch.no_grad():
+            features = self.backbone.extract_patch_features(frames_bgr)
+            outputs = self.heads(features)
+            mask_probs = outputs.mask_probs.detach().cpu().numpy()  # (B, 1, H_m, W_m)
+            kp_probs = torch.sigmoid(outputs.keypoint_logits).detach().cpu().numpy()  # (B, 3, H, W)
+
+        batch_detections: list[list[SealDetection]] = []
+        for idx, frame in enumerate(frames_bgr):
+            h, w = int(frame.shape[0]), int(frame.shape[1])
+            dets = postprocess_predictions(
+                mask_probs[idx],
+                kp_probs[idx],
+                target_size=(h, w),
+                config=self.inference_config,
+            )
+            batch_detections.append(dets)
+        return batch_detections
+
+    def predict_video(
+        self,
+        video_path: Path | str,
+        output_path: Path | str,
+    ) -> VideoPredictionSummary:
+        """Stream a single MP4 through frozen DINOv3 + two heads and write native-res overlay."""
+        in_path = Path(video_path)
+        out_path = Path(output_path)
+        meta = inspect_video(in_path)
+
+        writer: cv2.VideoWriter | None = None
+        batch_frames: list[np.ndarray] = []
+        width = meta.width
+        height = meta.height
+        frame_count = 0
+        total_detections = 0
+
+        def _flush_batch() -> None:
+            nonlocal writer, width, height, frame_count, total_detections
+            if not batch_frames:
+                return
+            if writer is None:
+                height, width = int(batch_frames[0].shape[0]), int(batch_frames[0].shape[1])
+                writer = open_video_writer(out_path, width=width, height=height, fps=meta.fps)
+            detections_batch = self.predict_frames(batch_frames)
+            for frame_bgr, dets in zip(batch_frames, detections_batch, strict=True):
+                rendered = render_frame(frame_bgr, dets, self.render_config)
+                writer.write(rendered)
+                total_detections += len(dets)
+                frame_count += 1
+            batch_frames.clear()
+
+        try:
+            for _idx, frame_bgr in iter_video_frames(in_path):
+                # Flush early if a stream ever changes frame shape mid-file.
+                if batch_frames and frame_bgr.shape != batch_frames[0].shape:
+                    _flush_batch()
+                batch_frames.append(frame_bgr)
+                if len(batch_frames) >= self.inference_config.batch_size:
+                    _flush_batch()
+            _flush_batch()
+        finally:
+            if writer is not None:
+                writer.release()
+
+        return VideoPredictionSummary(
+            input_path=in_path,
+            output_path=out_path,
+            width=width,
+            height=height,
+            fps=meta.fps,
+            frame_count=frame_count,
+            total_detections=total_detections,
+        )
+
+    def predict_path(
+        self,
+        input_path: Path | str,
+        out_path: Path | str,
+        *,
+        exclude: Sequence[str] | None = None,
+        verbose: bool = True,
+    ) -> list[VideoPredictionSummary]:
+        """Process a single MP4 or directory of MP4s (with `--exclude` filtering)."""
+        source = Path(input_path)
+        target = Path(out_path)
+        videos = discover_videos(source, exclude=exclude)
+        if not videos:
+            raise ValueError(f"No MP4 videos found to process under: {source}")
+
+        single_file_target = source.is_file() and target.suffix.lower() == ".mp4"
+        if not single_file_target:
+            target.mkdir(parents=True, exist_ok=True)
+
+        summaries: list[VideoPredictionSummary] = []
+        for idx, video in enumerate(videos, start=1):
+            video_out = target if single_file_target else (target / video.name)
+            summary = self.predict_video(video, video_out)
+            summaries.append(summary)
+            if verbose:
+                print(
+                    f"[{idx}/{len(videos)}] {video.name} -> {video_out} "
+                    f"({summary.width}x{summary.height} @ {summary.fps:.2f} fps, "
+                    f"{summary.frame_count} frames, {summary.total_detections} seal detections)"
+                )
+        return summaries
+
+
+def handle_predict(args: argparse.Namespace) -> int:
+    """CLI handler for `seal_tracker.cli predict`."""
+    try:
+        heads, meta = load_checkpoint(args.checkpoint, map_location="cpu")
+        model_id = args.backbone or str(meta["backbone_model_id"])
+        max_long_side = int(meta["backbone_max_long_side"])
+        backbone_cfg = BackboneConfig(model_id=model_id, max_long_side=max_long_side)
+        backbone = FrozenDinoV3Backbone.from_pretrained(backbone_cfg)
+        predictor = SealVideoPredictor(
+            backbone=backbone,
+            heads=heads,
+            inference_config=InferenceConfig(),
+            render_config=RenderConfig(),
+        )
+        summaries = predictor.predict_path(
+            input_path=args.input,
+            out_path=args.out,
+            exclude=args.exclude,
+        )
+    except (FileNotFoundError, ValueError, RuntimeError, AssertionError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Completed prediction for {len(summaries)} video(s).")
+    return 0
+
