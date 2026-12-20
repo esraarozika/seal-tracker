@@ -10,6 +10,11 @@ Seal-Vid/
 data/
 artifacts/
 *.pt
+*.pth
+*.safetensors
+*.ckpt
+*.mp4
+*.MP4
 
 # Python & tool caches
 __pycache__/
