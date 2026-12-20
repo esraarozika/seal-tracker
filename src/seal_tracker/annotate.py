@@ -567,6 +567,12 @@ def render_annotation_canvas(
 
 _NEXT_FRAME_EXT_KEYS: frozenset[int] = frozenset({63235, 2555904, 65363})
 _PREV_FRAME_EXT_KEYS: frozenset[int] = frozenset({63234, 2424832, 65361})
+_X11_CONTROL_KEYSYM_TO_ASCII: dict[int, int] = {
+    0xFF08: 8,   # XK_BackSpace
+    0xFF0D: 13,  # XK_Return
+    0xFF1B: 27,  # XK_Escape
+    0xFF8D: 13,  # XK_KP_Enter
+}
 
 
 def dispatch_key(session: AnnotationSession, key_raw: int) -> bool:
@@ -588,6 +594,7 @@ def dispatch_key(session: AnnotationSession, key_raw: int) -> bool:
     if key_sym in _PREV_FRAME_EXT_KEYS:
         session.prev_frame()
         return True
+    key_sym = _X11_CONTROL_KEYSYM_TO_ASCII.get(key_sym, key_sym)
     if not (0 <= key_sym <= 0xFF):
         return True
 

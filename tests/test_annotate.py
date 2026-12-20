@@ -556,3 +556,36 @@ def test_dispatch_key_tolerates_x11_lock_modifier_bits_while_blocking_extended_k
     assert out_json.is_file()
 
 
+@pytest.mark.parametrize("modifier_mask", [0, 0x100000])
+def test_dispatch_key_handles_x11_return_backspace_and_escape_keysyms(
+    tmp_path: Path,
+    modifier_mask: int,
+) -> None:
+    from seal_tracker.annotate import dispatch_key
+
+    frames_dir = tmp_path / "frames"
+    _write_dummy_frames(frames_dir, [("0000_a.png", 200, 150)])
+    out_json = tmp_path / "annotations.json"
+    session = AnnotationSession.from_directory(frames_dir, out_json)
+
+    for pt in ((10, 10), (60, 10), (60, 60)):
+        session.add_point(pt)
+
+    # X11 XK_Return (0xFF0D = 65293) closes polygon -> HEAD
+    assert dispatch_key(session, modifier_mask | 0xFF0D) is True
+    assert session.stage == AnnotationStage.HEAD
+
+    # X11 XK_BackSpace (0xFF08 = 65288) undoes HEAD -> POLYGON
+    assert dispatch_key(session, modifier_mask | 0xFF08) is True
+    assert session.stage == AnnotationStage.POLYGON
+
+    # X11 XK_KP_Enter (0xFF8D = 65421) also advances polygon -> HEAD
+    assert dispatch_key(session, modifier_mask | 0xFF8D) is True
+    assert session.stage == AnnotationStage.HEAD
+
+    # X11 XK_Escape (0xFF1B = 65307) saves and quits
+    assert dispatch_key(session, modifier_mask | 0xFF1B) is False
+    assert out_json.is_file()
+
+
+
