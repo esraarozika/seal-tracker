@@ -90,6 +90,7 @@ def test_extract_frames_accumulates_repeated_videos_flags() -> None:
         Path("Seal-Vid/DJI_0059.MP4"),
         Path("Seal-Vid/DJI_0997.MP4"),
     ]
+    assert args.num_frames == 100
 
 
 def test_annotate_parses_frames_dir_and_output_json() -> None:
@@ -132,6 +133,38 @@ def test_train_uses_default_dinov3_backbone_and_train_hyperparams() -> None:
     assert args.batch_size == TrainConfig().batch_size
     assert args.lr == pytest.approx(TrainConfig().learning_rate)
     assert args.cache_dir == Path(TrainConfig().cache_dir)
+
+
+def test_train_parses_explicit_hyperparameter_and_backbone_overrides() -> None:
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "train",
+            "--frames-dir",
+            "data/frames/",
+            "--annotations",
+            "data/annotations/train_annotations.json",
+            "--out",
+            "artifacts/heads.pt",
+            "--backbone",
+            "facebook/dinov3-vitl16-pretrain-lvd1689m",
+            "--epochs",
+            "25",
+            "--batch-size",
+            "4",
+            "--lr",
+            "5e-4",
+            "--cache-dir",
+            "tmp/feature_cache",
+        ]
+    )
+
+    assert args.backbone == "facebook/dinov3-vitl16-pretrain-lvd1689m"
+    assert args.epochs == 25
+    assert args.batch_size == 4
+    assert isinstance(args.lr, float)
+    assert args.lr == pytest.approx(5e-4)
+    assert args.cache_dir == Path("tmp/feature_cache")
 
 
 def test_predict_parses_directory_and_exclude_filenames_with_spaces() -> None:
@@ -193,6 +226,27 @@ def test_predict_accumulates_repeated_exclude_flags_and_avoids_mutable_default()
         ]
     )
     assert repeated.exclude == ["00272 gerade.mp4", "DJI_0059.MP4", "DJI_0997.MP4"]
+
+
+def test_predict_parses_explicit_backbone_override() -> None:
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "predict",
+            "--input",
+            "Seal-Vid/00272 gerade.mp4",
+            "--checkpoint",
+            "artifacts/heads.pt",
+            "--out",
+            "data/outputs/00272 gerade.mp4",
+            "--backbone",
+            "facebook/dinov3-vit7b16-pretrain-lvd1689m",
+        ]
+    )
+
+    assert args.input == Path("Seal-Vid/00272 gerade.mp4")
+    assert args.out == Path("data/outputs/00272 gerade.mp4")
+    assert args.backbone == "facebook/dinov3-vit7b16-pretrain-lvd1689m"
 
 
 @pytest.mark.parametrize(
