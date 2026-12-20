@@ -367,25 +367,13 @@ class SealVideoPredictor:
         verbose: bool = True,
     ) -> list[VideoPredictionSummary]:
         """Process a single MP4 or directory of MP4s (with `--exclude` filtering)."""
-        source = Path(input_path)
-        target = Path(out_path)
-        videos = discover_videos(source, exclude=exclude)
-        if not videos:
-            raise ValueError(f"No MP4 videos found to process under: {source}")
-
-        single_file_target = source.is_file() and target.suffix.lower() == ".mp4"
-        video_pairs = [
-            (video, target if single_file_target else (target / video.name))
-            for video in videos
-        ]
-        for video, video_out in video_pairs:
-            if video.resolve() == video_out.resolve():
-                raise ValueError(
-                    f"Output video path cannot be the same as input video path: {video}"
-                )
-
+        video_pairs, single_file_target = _plan_video_outputs(
+            input_path,
+            out_path,
+            exclude=exclude,
+        )
         if not single_file_target:
-            target.mkdir(parents=True, exist_ok=True)
+            Path(out_path).mkdir(parents=True, exist_ok=True)
 
         summaries: list[VideoPredictionSummary] = []
         for idx, (video, video_out) in enumerate(video_pairs, start=1):
@@ -393,17 +381,43 @@ class SealVideoPredictor:
             summaries.append(summary)
             if verbose:
                 print(
-                    f"[{idx}/{len(videos)}] {video.name} -> {video_out} "
+                    f"[{idx}/{len(video_pairs)}] {video.name} -> {video_out} "
                     f"({summary.width}x{summary.height} @ {summary.fps:.2f} fps, "
                     f"{summary.frame_count} frames, {summary.total_detections} seal detections)"
                 )
         return summaries
 
 
+def _plan_video_outputs(
+    input_path: Path | str,
+    out_path: Path | str,
+    *,
+    exclude: Sequence[str] | None = None,
+) -> tuple[list[tuple[Path, Path]], bool]:
+    source = Path(input_path)
+    target = Path(out_path)
+    videos = discover_videos(source, exclude=exclude)
+    if not videos:
+        raise ValueError(f"No MP4 videos found to process under: {source}")
+
+    single_file_target = source.is_file() and target.suffix.lower() == ".mp4"
+    video_pairs = [
+        (video, target if single_file_target else (target / video.name))
+        for video in videos
+    ]
+    for video, video_out in video_pairs:
+        if video.resolve() == video_out.resolve():
+            raise ValueError(
+                f"Output video path cannot be the same as input video path: {video}"
+            )
+    return video_pairs, single_file_target
+
+
 def handle_predict(args: argparse.Namespace) -> int:
     """CLI handler for `seal_tracker.cli predict`."""
     try:
         heads, meta = load_checkpoint(args.checkpoint, map_location="cpu")
+        _plan_video_outputs(args.input, args.out, exclude=args.exclude)
         model_id = args.backbone or str(meta["backbone_model_id"])
         max_long_side = int(meta["backbone_max_long_side"])
         backbone_cfg = BackboneConfig(model_id=model_id, max_long_side=max_long_side)

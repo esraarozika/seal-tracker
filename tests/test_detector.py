@@ -515,3 +515,114 @@ def test_predictor_preserves_existing_output_mp4_when_rerun_fails_midway(
     assert out_mp4.read_bytes() == sentinel_bytes
     assert [p.name for p in out_dir.iterdir()] == ["clip.mp4"]
 
+
+def test_predict_frames_applies_sigmoid_to_keypoint_logits_before_postprocessing() -> None:
+    from seal_tracker.heads import HeadOutputs
+
+    class _ConstantLogitHeads(SealHeads):
+        def __init__(self, in_channels: int) -> None:
+            super().__init__(in_channels=in_channels, config=HeadConfig(proj_dim=8, hidden_dim=8))
+
+        def forward(self, patch_features: torch.Tensor) -> HeadOutputs:
+            bsz, _, hp, wp = patch_features.shape
+            out_h, out_w = hp * 4, wp * 4
+            mask_logits = torch.full((bsz, 1, out_h, out_w), -5.0, device=patch_features.device)
+            mask_logits[:, 0, 4 : out_h - 4, 6 : out_w - 6] = 5.0
+
+            # Logit 0.0 -> sigmoid(0.0) == 0.5 (>= 0.3 threshold), whereas raw logit 0.0 < 0.3.
+            kp_logits = torch.full((bsz, 3, out_h, out_w), -6.0, device=patch_features.device)
+            kp_logits[:, 0, out_h // 2, 10] = 0.0  # head (prob=0.5)
+            kp_logits[:, 1, out_h // 2, out_w - 11] = 0.0  # tail (prob=0.5)
+            kp_logits[:, 2, out_h // 2, out_w // 2] = 0.0  # flipper (prob=0.5)
+            return HeadOutputs(
+                mask_logits=mask_logits,
+                mask_probs=torch.sigmoid(mask_logits),
+                keypoint_logits=kp_logits,
+            )
+
+    backbone = FrozenDinoV3Backbone.from_model(
+        _DummyBackboneModel(hidden_size=24),
+        config=BackboneConfig(max_long_side=160, device="cpu", dtype="float32"),
+    )
+    heads = _ConstantLogitHeads(in_channels=24)
+    predictor = SealVideoPredictor(
+        backbone=backbone,
+        heads=heads,
+        inference_config=InferenceConfig(
+            mask_threshold=0.5,
+            min_mask_area=50,
+            head_threshold=0.3,
+            tail_threshold=0.3,
+            flipper_threshold=0.3,
+        ),
+    )
+
+    frame = np.full((96, 160, 3), 100, dtype=np.uint8)
+    batch_dets = predictor.predict_frames([frame])
+
+    assert len(batch_dets) == 1
+    assert len(batch_dets[0]) == 1
+    det = batch_dets[0][0]
+    assert det.mask.shape == (96, 160)
+    assert det.head is not None
+    assert det.tail is not None
+    assert len(det.flippers) == 1
+    assert det.head[0] < det.flippers[0][0] < det.tail[0]
+
+
+def test_cli_predict_validates_inputs_before_loading_backbone(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ckpt_path = tmp_path / "heads.pt"
+    heads = SealHeads(in_channels=24, config=HeadConfig(proj_dim=16, hidden_dim=16))
+    save_checkpoint(
+        heads,
+        ckpt_path,
+        backbone_config=BackboneConfig(model_id="dummy/dinov3", max_long_side=160),
+    )
+
+    def _forbid_backbone_load(_cfg: BackboneConfig) -> FrozenDinoV3Backbone:
+        raise AssertionError("Backbone must not be downloaded before validating input paths")
+
+    monkeypatch.setattr(
+        FrozenDinoV3Backbone,
+        "from_pretrained",
+        staticmethod(_forbid_backbone_load),
+    )
+
+    # 1. Missing --input path fails fast without touching backbone
+    code_missing = main(
+        [
+            "predict",
+            "--input",
+            str(tmp_path / "does-not-exist"),
+            "--checkpoint",
+            str(ckpt_path),
+            "--out",
+            str(tmp_path / "outputs"),
+        ]
+    )
+    assert code_missing == 1
+    assert "does not exist" in capsys.readouterr().err
+
+    # 2. In-place overwrite collision fails fast without touching backbone
+    vid_dir = tmp_path / "videos"
+    vid_dir.mkdir()
+    _write_test_clip(vid_dir / "clip.mp4", width=160, height=96, fps=24.0, num_frames=3)
+    code_inplace = main(
+        [
+            "predict",
+            "--input",
+            str(vid_dir),
+            "--checkpoint",
+            str(ckpt_path),
+            "--out",
+            str(vid_dir),
+        ]
+    )
+    assert code_inplace == 1
+    assert "same" in capsys.readouterr().err
+
+
