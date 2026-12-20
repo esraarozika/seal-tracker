@@ -68,10 +68,10 @@ Detailed task specifications (acceptance criteria, verification commands, depend
 
 ### Phase 3: Frozen DINOv3 Backbone & Connected Two-Head Architecture
 - [x] Task 6: Implement connected two-head PyTorch architecture
-- [ ] Task 7: Implement frozen DINOv3 backbone feature extractor
+- [x] Task 7: Implement frozen DINOv3 backbone feature extractor
 
 ### Checkpoint 3: Core Model & Backbone Verified (Fail-Fast Gate)
-- [ ] All CPU unit tests (including `test_heads.py` and `test_backbone.py`) and `ruff check` pass without downloading weights
+- [x] All CPU unit tests (including `test_heads.py` and `test_backbone.py`) and `ruff check` pass without downloading weights
 - [ ] Colab/local `HF_TOKEN` smoke check loads Meta DINOv3, confirms `requires_grad=False`, and forwards one real frame through `MaskHead → KeypointHead`
 
 ### Phase 4: Training, Post-Processing & End-to-End Video Inference

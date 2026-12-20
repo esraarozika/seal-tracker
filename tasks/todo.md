@@ -180,13 +180,13 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 **Description:** Implement `FrozenDinoV3Backbone` and a deterministic disk patch-feature cache in `backbone.py` using Hugging Face `transformers` (`AutoModel`, `AutoImageProcessor`). Enforce strictly frozen weights, aspect-ratio-preserving resizing snapped to `patch_size`, dynamic stripping of CLS + register tokens (`num_register_tokens`), and clear `HF_TOKEN` error handling.
 
 **Acceptance criteria:**
-- [ ] Backbone lazy-imports `transformers`, loads `facebook/dinov3-vith16plus-pretrain-lvd1689m` (or configured `--backbone`, e.g., `vitl16` / `vit7b16`) using `HF_TOKEN` with `attn_implementation="sdpa"` and `bfloat16` on supported CUDA GPUs (`float16` fallback, `float32` on CPU), immediately sets `requires_grad=False` on every parameter, and keeps the module permanently in `eval()` mode (overriding `.train()`).
-- [ ] Preprocessing resizes frames while preserving native aspect ratio (snapped to multiples of `patch_size`), and `extract_patch_features(frames)` strips `1 + num_register_tokens` prefix tokens to return `(B, C, H_p, W_p)` spatial feature maps across varied input sizes.
-- [ ] Disk feature cache (`FeatureCache`) stores and reloads extracted patch tensors in half precision (`bfloat16`/`float16`) keyed by model ID, frame content hash, and transform tag (e.g., `orig`, `hflip`, `vflip`), verified on CPU via mocked `transformers` objects with zero network access.
+- [x] Backbone lazy-imports `transformers`, loads `facebook/dinov3-vith16plus-pretrain-lvd1689m` (or configured `--backbone`, e.g., `vitl16` / `vit7b16`) using `HF_TOKEN` with `attn_implementation="sdpa"` and `bfloat16` on supported CUDA GPUs (`float16` fallback, `float32` on CPU), immediately sets `requires_grad=False` on every parameter, and keeps the module permanently in `eval()` mode (overriding `.train()`).
+- [x] Preprocessing resizes frames while preserving native aspect ratio (snapped to multiples of `patch_size`), and `extract_patch_features(frames)` strips `1 + num_register_tokens` prefix tokens to return `(B, C, H_p, W_p)` spatial feature maps across varied input sizes.
+- [x] Disk feature cache (`FeatureCache`) stores and reloads extracted patch tensors in half precision (`bfloat16`/`float16`) keyed by model ID, frame content hash, and transform tag (e.g., `orig`, `hflip`, `vflip`), verified on CPU via mocked `transformers` objects with zero network access.
 
 **Verification:**
-- [ ] Tests pass: `uv run pytest tests/test_backbone.py -v`
-- [ ] Build succeeds: `uv run ruff check src/ tests/`
+- [x] Tests pass: `uv run pytest tests/test_backbone.py -v`
+- [x] Build succeeds: `uv run ruff check src/ tests/`
 - [ ] Manual check: Run a single-frame smoke test on Colab (or local with `HF_TOKEN`) against the approved Meta DINOv3 model ID to confirm auth, token count, and feature shape
 
 **Dependencies:** Task 1
@@ -200,7 +200,7 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 ---
 
 ## Checkpoint 3: After Tasks 6-7 (Fail-Fast Gate)
-- [ ] `uv run pytest tests/ -v` and `uv run ruff check src/ tests/` pass on CPU with zero downloads
+- [x] `uv run pytest tests/ -v` and `uv run ruff check src/ tests/` pass on CPU with zero downloads
 - [ ] Fail-fast smoke test confirms Meta DINOv3 loads via `HF_TOKEN`, strips register tokens cleanly, stays strictly frozen, and feeds `MaskHead → KeypointHead` on a real frame from `Seal-Vid/`
 - [ ] Review with human before proceeding (confirm default DINOv3 variant and feature resolution)
 
