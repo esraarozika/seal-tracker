@@ -39,14 +39,14 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 **Description:** Implement multi-video discovery, metadata inspection, stratified frame extraction, and native-resolution MP4 writing in `video.py`, and wire the `extract-frames` CLI command. Handle mixed resolutions, aspect ratios, frame rates, audio streams, filenames with spaces (e.g., `00272 gerade.mp4`), case-insensitive `.mp4`/`.MP4` extensions, and `--exclude` filtering without hardcoding `1280×720`.
 
 **Acceptance criteria:**
-- [ ] `discover_videos(input_path, exclude=...)` resolves a single MP4 or directory of MP4s (case-insensitive `.mp4`/`.MP4`), handles spaces in names, and filters excluded filenames reliably (returning 24 videos when run on `Seal-Vid/` excluding the 3 training clips).
-- [ ] `extract_frames(videos, num_frames, out_dir)` distributes `--num-frames` evenly across the provided videos (e.g., 100 frames across 3 videos → ~33–34 per video), saves PNG frames at native resolution, and writes a JSON manifest mapping each extracted PNG to its source video name, frame index, and native `(W, H)`.
-- [ ] `open_video_writer(out_path, width, height, fps)` writes playable MP4s at the exact decoded frame dimensions and source FPS (with codec fallback) and unit tests verify round-trip frame count, resolution, and FPS on synthetic videos of varied resolutions (e.g., `640×360` and `360×640` portrait).
+- [x] `discover_videos(input_path, exclude=...)` resolves a single MP4 or directory of MP4s (case-insensitive `.mp4`/`.MP4`), handles spaces in names, and filters excluded filenames reliably (returning 24 videos when run on `Seal-Vid/` excluding the 3 training clips).
+- [x] `extract_frames(videos, num_frames, out_dir)` distributes `--num-frames` evenly across the provided videos (e.g., 100 frames across 3 videos → ~33–34 per video), saves PNG frames at native resolution, and writes a JSON manifest mapping each extracted PNG to its source video name, frame index, and native `(W, H)`.
+- [x] `open_video_writer(out_path, width, height, fps)` writes playable MP4s at the exact decoded frame dimensions and source FPS (with codec fallback) and unit tests verify round-trip frame count, resolution, and FPS on synthetic videos of varied resolutions (e.g., `640×360` and `360×640` portrait).
 
 **Verification:**
-- [ ] Tests pass: `uv run pytest tests/test_video.py -v`
-- [ ] Build succeeds: `uv run ruff check src/ tests/`
-- [ ] Manual check: Run `uv run python -m seal_tracker.cli extract-frames --videos "Seal-Vid/00272 gerade.mp4" "Seal-Vid/DJI_0059.MP4" "Seal-Vid/DJI_0997.MP4" --num-frames 100 --out data/frames/` and verify 100 readable PNGs are generated across all 3 videos
+- [x] Tests pass: `uv run pytest tests/test_video.py -v`
+- [x] Build succeeds: `uv run ruff check src/ tests/`
+- [x] Manual check: Run `uv run python -m seal_tracker.cli extract-frames --videos "Seal-Vid/00272 gerade.mp4" "Seal-Vid/DJI_0059.MP4" "Seal-Vid/DJI_0997.MP4" --num-frames 100 --out data/frames/` and verify 100 readable PNGs are generated across all 3 videos
 
 **Dependencies:** Task 1
 
@@ -60,10 +60,10 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 ---
 
 ## Checkpoint 1: After Tasks 1-2
-- [ ] `uv sync` succeeds cleanly and `.venv/` is gitignored
-- [ ] `uv run pytest tests/test_video.py -v` and `uv run ruff check src/ tests/` pass
-- [ ] `extract-frames` produces 100 valid frames across `00272 gerade.mp4`, `DJI_0059.MP4`, and `DJI_0997.MP4`
-- [ ] Review with human before proceeding (confirm `torch` local/Colab dependency setup)
+- [x] `uv sync` succeeds cleanly and `.venv/` is gitignored
+- [x] `uv run pytest tests/test_video.py -v` and `uv run ruff check src/ tests/` pass
+- [x] `extract-frames` produces 100 valid frames across `00272 gerade.mp4`, `DJI_0059.MP4`, and `DJI_0997.MP4`
+- [x] Review with human before proceeding (confirm `torch` local/Colab dependency setup)
 
 ---
 

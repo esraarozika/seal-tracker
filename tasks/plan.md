@@ -50,11 +50,11 @@ Detailed task specifications (acceptance criteria, verification commands, depend
 
 ### Phase 1: Foundation & Video I/O
 - [x] Task 1: Scaffold package configuration and CLI entrypoints
-- [ ] Task 2: Implement native-resolution video I/O module
+- [x] Task 2: Implement native-resolution video I/O module
 
 ### Checkpoint 1: Foundation & Frame Extraction
-- [ ] `uv sync`, `uv run pytest tests/test_video.py -v`, and `uv run ruff check src/ tests/` pass
-- [ ] `extract-frames` extracts 100 native-resolution PNGs across the 3 training videos in `Seal-Vid/`
+- [x] `uv sync`, `uv run pytest tests/test_video.py -v`, and `uv run ruff check src/ tests/` pass
+- [x] `extract-frames` extracts 100 native-resolution PNGs across the 3 training videos in `Seal-Vid/`
 
 ### Phase 2: Annotation Workflow & Overlay Renderer
 - [ ] Task 3: Define annotation JSON schema with validation

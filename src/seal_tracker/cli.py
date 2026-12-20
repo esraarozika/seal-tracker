@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from seal_tracker.config import BackboneConfig, TrainConfig
+from seal_tracker.video import handle_extract_frames
 
 SubcommandHandler = Callable[[argparse.Namespace], int]
 
@@ -52,7 +53,7 @@ def register_extract_frames_subcommand(subparsers: SubParsers) -> None:
         required=True,
         help="Output directory for extracted PNG frames and manifest JSON.",
     )
-    parser.set_defaults(handler=_unimplemented_handler("extract-frames"))
+    parser.set_defaults(handler=handle_extract_frames)
 
 
 def register_annotate_subcommand(subparsers: SubParsers) -> None:
