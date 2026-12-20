@@ -186,6 +186,9 @@ def build_frame_targets(
             fx, fy = _proj(flipper)
             _stamp_gaussian(kp_arr[2], fx, fy, sigma=heatmap_sigma)
 
+    # Visible keypoint supervision always takes precedence over an adjacent seal's occlusion mask.
+    valid_arr[kp_arr > 0.0] = 1.0
+
     return (
         torch.from_numpy(mask_arr),
         torch.from_numpy(kp_arr),

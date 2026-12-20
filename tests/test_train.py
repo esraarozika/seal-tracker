@@ -485,6 +485,39 @@ def test_build_frame_targets_masks_occluded_tail_region() -> None:
     assert float(valid[1, 0, 0]) == 1.0
 
 
+def test_build_frame_targets_preserves_visible_keypoint_overlapping_occluded_seal() -> None:
+    # Seal 1 has a visible tail at (78, 48); Seal 2 overlaps that region with an occluded tail.
+    frame_ann = FrameAnnotation(
+        frame="adjacent_seals.png",
+        width=160,
+        height=96,
+        seals=(
+            SealAnnotation(
+                polygon=((20, 20), (84, 20), (84, 76), (20, 76)),
+                head=(30, 48),
+                tail=(78, 48),
+                flippers=(),
+            ),
+            SealAnnotation(
+                polygon=((72, 20), (140, 20), (140, 76), (72, 76)),
+                head=(130, 48),
+                tail=None,
+                flippers=(),
+            ),
+        ),
+    )
+    _mask, kp, valid = build_frame_targets(frame_ann, out_hw=(24, 40), heatmap_sigma=1.5)
+
+    # Every pixel carrying Seal 1's visible tail Gaussian must remain valid for supervision
+    visible_tail_pixels = kp[1] > 0.0
+    assert bool(visible_tail_pixels.any())
+    assert float(valid[1][visible_tail_pixels].min()) == 1.0
+
+    # Non-overlapping interior of Seal 2 (far right, e.g. x=128 -> col 32, y=48 -> row 12) stays 0
+    assert float(kp[1, 12, 32]) == 0.0
+    assert float(valid[1, 12, 32]) == 0.0
+
+
 def test_train_heads_keeps_validation_frames_unaugmented(tmp_path: Path) -> None:
     frames_dir = tmp_path / "asym_frames"
     frames_dir.mkdir(parents=True)
