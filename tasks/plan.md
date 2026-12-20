@@ -57,7 +57,7 @@ Detailed task specifications (acceptance criteria, verification commands, depend
 - [x] `extract-frames` extracts 100 native-resolution PNGs across the 3 training videos in `Seal-Vid/`
 
 ### Phase 2: Annotation Workflow & Overlay Renderer
-- [ ] Task 3: Define annotation JSON schema with validation
+- [x] Task 3: Define annotation JSON schema with validation
 - [ ] Task 4: Build interactive polygon-keypoint annotation UI
 - [ ] Task 5: Implement semi-transparent mask overlay renderer
 

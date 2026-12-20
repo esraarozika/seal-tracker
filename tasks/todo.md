@@ -74,14 +74,14 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 **Description:** Define the structured annotation data model, JSON serialization/deserialization, strict validation, and polygon-to-mask rasterizer in `annotate.py`. Support multiple seals per frame, polygon mask outlines, optional `head`/`tail`, variable-count `flippers`, and 0-seal background frames (`seals: []`) for hard-negative training examples.
 
 **Acceptance criteria:**
-- [ ] Typed dataclasses (`SealAnnotation`, `FrameAnnotation`, `AnnotationDataset`) serialize to and deserialize from `train_annotations.json` with schema version, frame filename, native `width`/`height`, and per-seal `polygon`, `head`, `tail`, and `flippers`.
-- [ ] Validator rejects malformed records (polygons with `<3` vertices, out-of-bounds coordinates, negative dimensions, duplicate frame entries) with clear error messages while accepting valid 0-seal frames (`seals: []`) and occluded/missing keypoints (`head: None`, `tail: None`, `flippers: []`).
-- [ ] Atomic save (`save_annotations`) and polygon rasterization helper (`rasterize_seals_mask`) produce accurate boolean `(H, W)` masks tested across multiple seals, empty frames, and edge-touching polygons.
+- [x] Typed dataclasses (`SealAnnotation`, `FrameAnnotation`, `AnnotationDataset`) serialize to and deserialize from `train_annotations.json` with schema version, frame filename, native `width`/`height`, and per-seal `polygon`, `head`, `tail`, and `flippers`.
+- [x] Validator rejects malformed records (polygons with `<3` vertices, out-of-bounds coordinates, negative dimensions, duplicate frame entries) with clear error messages while accepting valid 0-seal frames (`seals: []`) and occluded/missing keypoints (`head: None`, `tail: None`, `flippers: []`).
+- [x] Atomic save (`save_annotations`) and polygon rasterization helper (`rasterize_seals_mask`) produce accurate boolean `(H, W)` masks tested across multiple seals, empty frames, and edge-touching polygons.
 
 **Verification:**
-- [ ] Tests pass: `uv run pytest tests/test_annotate.py -v`
-- [ ] Build succeeds: `uv run ruff check src/ tests/`
-- [ ] Manual check: Inspect a sample serialized `train_annotations.json` produced by tests to verify human-readability
+- [x] Tests pass: `uv run pytest tests/test_annotate.py -v`
+- [x] Build succeeds: `uv run ruff check src/ tests/`
+- [x] Manual check: Inspect a sample serialized `train_annotations.json` produced by tests to verify human-readability
 
 **Dependencies:** Task 1
 
