@@ -320,3 +320,105 @@ def test_cli_predict_handles_single_video_and_directory_with_exclude(
     assert single_out.is_file()
     meta_single = inspect_video(single_out, exact_count=True)
     assert (meta_single.width, meta_single.height, meta_single.frame_count) == (180, 320, 6)
+
+
+def test_postprocess_collapses_saturated_flipper_plateau_to_single_centered_point() -> None:
+    h, w = 180, 320
+    mask_probs = np.zeros((h, w), dtype=np.float32)
+    mask_probs[40:140, 40:200] = 0.9
+
+    kp = np.zeros((3, h, w), dtype=np.float32)
+    # Single saturated 30x30 flipper plateau centered around (104.5, 84.5)
+    kp[2, 70:100, 90:120] = 1.0
+
+    dets = postprocess_predictions(
+        mask_probs,
+        kp,
+        target_size=(h, w),
+        config=InferenceConfig(flipper_min_distance=12, max_flippers_per_seal=4),
+    )
+
+    assert len(dets) == 1
+    assert len(dets[0].flippers) == 1
+    fx, fy = dets[0].flippers[0]
+    assert 103 <= fx <= 106
+    assert 83 <= fy <= 86
+
+
+def test_postprocess_ignores_all_zero_heatmaps_when_thresholds_are_zero() -> None:
+    h, w = 120, 160
+    mask_probs = np.zeros((h, w), dtype=np.float32)
+    mask_probs[20:100, 20:140] = 0.9
+    kp_zero = np.zeros((3, h, w), dtype=np.float32)
+
+    dets = postprocess_predictions(
+        mask_probs,
+        kp_zero,
+        target_size=(h, w),
+        config=InferenceConfig(
+            head_threshold=0.0,
+            tail_threshold=0.0,
+            flipper_threshold=0.0,
+        ),
+    )
+
+    assert len(dets) == 1
+    assert dets[0].head is None
+    assert dets[0].tail is None
+    assert dets[0].flippers == ()
+
+
+def test_predictor_rejects_inplace_overwrite_for_single_file_and_directory(tmp_path: Path) -> None:
+    vid_dir = tmp_path / "Seal-Vid"
+    vid_dir.mkdir()
+    clip = vid_dir / "00272 gerade.mp4"
+    _write_test_clip(clip, width=160, height=96, fps=24.0, num_frames=4)
+    original_bytes = clip.read_bytes()
+
+    backbone = FrozenDinoV3Backbone.from_model(
+        _DummyBackboneModel(hidden_size=24),
+        config=BackboneConfig(max_long_side=160, device="cpu", dtype="float32"),
+    )
+    heads = SealHeads(in_channels=24, config=HeadConfig(proj_dim=16, hidden_dim=16))
+    predictor = SealVideoPredictor(backbone=backbone, heads=heads)
+
+    with pytest.raises(ValueError, match="same"):
+        predictor.predict_video(clip, clip)
+
+    with pytest.raises(ValueError, match="same"):
+        predictor.predict_path(vid_dir, vid_dir)
+
+    assert clip.read_bytes() == original_bytes
+
+
+def test_predictor_validates_channel_mismatch_eagerly_and_leaves_no_corrupt_mp4(
+    tmp_path: Path,
+) -> None:
+    clip = tmp_path / "clip.mp4"
+    _write_test_clip(clip, width=160, height=96, fps=24.0, num_frames=4)
+
+    backbone_32 = FrozenDinoV3Backbone.from_model(
+        _DummyBackboneModel(hidden_size=32),
+        config=BackboneConfig(max_long_side=160, device="cpu", dtype="float32"),
+    )
+    heads_24 = SealHeads(in_channels=24, config=HeadConfig(proj_dim=16, hidden_dim=16))
+
+    with pytest.raises(ValueError, match="channels"):
+        SealVideoPredictor(backbone=backbone_32, heads=heads_24)
+
+    # If inference fails on batch 1, no partial/corrupt MP4 file should be left on disk.
+    backbone_24 = FrozenDinoV3Backbone.from_model(
+        _DummyBackboneModel(hidden_size=24),
+        config=BackboneConfig(max_long_side=160, device="cpu", dtype="float32"),
+    )
+    predictor = SealVideoPredictor(backbone=backbone_24, heads=heads_24)
+
+    def _boom(_frames: object) -> list[list[object]]:
+        raise RuntimeError("simulated OOM on batch 1")
+
+    predictor.predict_frames = _boom  # type: ignore[method-assign]
+    out_mp4 = tmp_path / "broken.mp4"
+    with pytest.raises(RuntimeError, match="simulated OOM"):
+        predictor.predict_video(clip, out_mp4)
+    assert not out_mp4.exists()
+

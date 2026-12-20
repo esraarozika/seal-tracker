@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import tempfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -12,6 +10,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
+from seal_tracker._io import atomic_write_path
 from seal_tracker.config import BackboneConfig, HeadConfig
 
 CHECKPOINT_VERSION: int = 1
@@ -176,7 +175,12 @@ class KeypointHead(nn.Module):
 
         projected = self.proj(x)
         if mask.shape[-2:] != (hp, wp):
-            aligned_mask = F.interpolate(mask, size=(hp, wp), mode="bilinear", align_corners=False)
+            if mask.shape[-2] >= hp and mask.shape[-1] >= wp:
+                aligned_mask = F.interpolate(mask, size=(hp, wp), mode="area")
+            else:
+                aligned_mask = F.interpolate(
+                    mask, size=(hp, wp), mode="bilinear", align_corners=False
+                )
         else:
             aligned_mask = mask
 
@@ -248,19 +252,7 @@ def save_checkpoint(
         "state_dict": cpu_state,
     }
 
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{target.name}.",
-        suffix=".tmp",
-        dir=str(target.parent),
-    )
-    os.close(fd)
-    try:
-        torch.save(payload, tmp_name)
-        os.replace(tmp_name, target)
-    except Exception:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
+    atomic_write_path(target, lambda tmp_path: torch.save(payload, tmp_path))
 
 
 def load_checkpoint(
@@ -282,10 +274,30 @@ def load_checkpoint(
             f"expected {CHECKPOINT_VERSION}"
         )
 
-    in_channels = int(payload["in_channels"])
-    head_cfg = HeadConfig(**payload["head_config"])
+    required_keys = ("in_channels", "head_config", "state_dict")
+    missing = [key for key in required_keys if key not in payload]
+    if missing:
+        raise ValueError(f"Invalid checkpoint in {source}: missing required key(s) {missing}")
+
+    raw_head_config = payload["head_config"]
+    if not isinstance(raw_head_config, dict):
+        raise ValueError(f"Invalid checkpoint head_config in {source}: expected dict")
+
+    try:
+        in_channels = int(payload["in_channels"])
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid checkpoint in_channels in {source}") from exc
+
+    try:
+        head_cfg = HeadConfig(**raw_head_config)
+    except TypeError as exc:
+        raise ValueError(f"Invalid checkpoint head_config in {source}: {exc}") from exc
+
     heads = SealHeads(in_channels=in_channels, config=head_cfg)
-    heads.load_state_dict(payload["state_dict"], strict=True)
+    try:
+        heads.load_state_dict(payload["state_dict"], strict=True)
+    except (RuntimeError, TypeError) as exc:
+        raise ValueError(f"Invalid checkpoint state_dict in {source}: {exc}") from exc
     heads.to(device=map_location)
 
     metadata: dict[str, Any] = {

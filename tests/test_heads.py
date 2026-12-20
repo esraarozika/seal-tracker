@@ -175,3 +175,44 @@ def test_heads_remain_lightweight_for_vith_backbone() -> None:
     total_params = count_parameters(mask_head) + count_parameters(kp_head)
     # Compact bottleneck keeps total trainable head size well under 1M params
     assert 10_000 < total_params < 1_000_000
+
+
+def test_load_checkpoint_raises_value_error_on_malformed_dict(tmp_path: Path) -> None:
+    bad_ckpt = tmp_path / "malformed.pt"
+    torch.save({"checkpoint_version": 1, "in_channels": 32}, bad_ckpt)
+
+    with pytest.raises(ValueError, match="missing required key|Invalid checkpoint"):
+        load_checkpoint(bad_ckpt, map_location="cpu")
+
+    bad_cfg_ckpt = tmp_path / "bad_cfg.pt"
+    torch.save(
+        {
+            "checkpoint_version": 1,
+            "in_channels": 32,
+            "head_config": {"unknown_field": 123},
+            "state_dict": {},
+        },
+        bad_cfg_ckpt,
+    )
+    with pytest.raises(ValueError, match="head_config"):
+        load_checkpoint(bad_cfg_ckpt, map_location="cpu")
+
+
+def test_keypoint_head_preserves_small_mask_activation_when_downsampling() -> None:
+    torch.manual_seed(1)
+    cfg = HeadConfig(proj_dim=16, hidden_dim=16, dropout=0.0, upsample_factor=4)
+    kp_head = KeypointHead(in_channels=32, config=cfg)
+    kp_head.eval()
+
+    features = torch.zeros(1, 32, 4, 4)
+    mask_empty = torch.zeros(1, 1, 16, 16)
+    # Single pixel in corner (0, 0) of a 4x4 cell — bilinear downsampling skips it, area keeps it.
+    mask_corner = torch.zeros(1, 1, 16, 16)
+    mask_corner[0, 0, 0, 0] = 1.0
+
+    with torch.no_grad():
+        out_empty = kp_head(features, mask_empty)
+        out_corner = kp_head(features, mask_corner)
+
+    assert not torch.allclose(out_empty, out_corner)
+

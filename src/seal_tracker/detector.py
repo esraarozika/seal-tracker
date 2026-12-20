@@ -49,6 +49,15 @@ def _resize_map(grid: np.ndarray, target_hw: tuple[int, int]) -> np.ndarray:
     return cv2.resize(grid, (target_w, target_h), interpolation=cv2.INTER_LINEAR)
 
 
+def _select_plateau_center(xs: np.ndarray, ys: np.ndarray) -> tuple[int, int]:
+    if len(ys) == 1:
+        return int(xs[0]), int(ys[0])
+    mean_x = float(xs.mean())
+    mean_y = float(ys.mean())
+    nearest = int(np.argmin((xs - mean_x) ** 2 + (ys - mean_y) ** 2))
+    return int(xs[nearest]), int(ys[nearest])
+
+
 def _extract_single_peak(
     heatmap_crop: np.ndarray,
     comp_mask_crop: np.ndarray,
@@ -56,12 +65,12 @@ def _extract_single_peak(
     offset_xy: tuple[int, int],
 ) -> Point | None:
     masked = np.where(comp_mask_crop, heatmap_crop, -1.0)
-    flat_idx = int(np.argmax(masked))
-    best_val = float(masked.ravel()[flat_idx])
-    if best_val < threshold:
+    best_val = float(masked.max())
+    if best_val <= 0.0 or best_val < threshold:
         return None
-    rel_y, rel_x = divmod(flat_idx, heatmap_crop.shape[1])
-    return (offset_xy[0] + int(rel_x), offset_xy[1] + int(rel_y))
+    peak_ys, peak_xs = np.nonzero(comp_mask_crop & (masked == best_val))
+    rel_x, rel_y = _select_plateau_center(peak_xs, peak_ys)
+    return (offset_xy[0] + rel_x, offset_xy[1] + rel_y)
 
 
 def _extract_multi_peaks(
@@ -76,28 +85,30 @@ def _extract_multi_peaks(
         return ()
 
     masked = np.where(comp_mask_crop, heatmap_crop, 0.0).astype(np.float32)
-    if float(masked.max()) < threshold:
+    max_val = float(masked.max())
+    if max_val <= 0.0 or max_val < threshold:
         return ()
 
     kernel = np.ones((3, 3), dtype=np.uint8)
     dilated = cv2.dilate(masked, kernel)
-    is_peak = comp_mask_crop & (masked >= threshold) & (masked >= dilated)
-    ys, xs = np.nonzero(is_peak)
-    if len(ys) == 0:
+    is_peak = comp_mask_crop & (masked > 0.0) & (masked >= threshold) & (masked >= dilated)
+    if not is_peak.any():
         return ()
 
-    scores = masked[ys, xs]
+    num_peaks, peak_labels = cv2.connectedComponents(is_peak.astype(np.uint8), connectivity=8)
+    candidates: list[tuple[float, int, int]] = []
+    for peak_id in range(1, num_peaks):
+        ys, xs = np.nonzero(peak_labels == peak_id)
+        score = float(masked[ys, xs].max())
+        cx, cy = _select_plateau_center(xs, ys)
+        candidates.append((score, cy, cx))
+
     # Deterministic sort: highest probability first, then top-to-bottom, left-to-right.
-    order = sorted(
-        range(len(scores)),
-        key=lambda i: (-float(scores[i]), int(ys[i]), int(xs[i])),
-    )
+    candidates.sort(key=lambda item: (-item[0], item[1], item[2]))
 
     min_dist_sq = float(min_distance * min_distance)
     accepted: list[tuple[int, int]] = []
-    for idx in order:
-        cx = int(xs[idx])
-        cy = int(ys[idx])
+    for _score, cy, cx in candidates:
         if all(
             (cx - px) * (cx - px) + (cy - py) * (cy - py) >= min_dist_sq
             for px, py in accepted
@@ -234,6 +245,11 @@ class SealVideoPredictor:
     ) -> None:
         if isinstance(backbone, nn.Module):
             assert_backbone_frozen(backbone)
+        if backbone.hidden_size != heads.in_channels:
+            raise ValueError(
+                f"Backbone hidden_size ({backbone.hidden_size}) does not match "
+                f"checkpoint heads.in_channels ({heads.in_channels})"
+            )
 
         self.backbone = backbone
         self.device = getattr(backbone, "device", torch.device("cpu"))
@@ -275,6 +291,10 @@ class SealVideoPredictor:
         """Stream a single MP4 through frozen DINOv3 + two heads and write native-res overlay."""
         in_path = Path(video_path)
         out_path = Path(output_path)
+        if in_path.resolve() == out_path.resolve():
+            raise ValueError(
+                f"Output video path cannot be the same as input video path: {in_path}"
+            )
         meta = inspect_video(in_path)
 
         writer: cv2.VideoWriter | None = None
@@ -283,15 +303,16 @@ class SealVideoPredictor:
         height = meta.height
         frame_count = 0
         total_detections = 0
+        succeeded = False
 
         def _flush_batch() -> None:
             nonlocal writer, width, height, frame_count, total_detections
             if not batch_frames:
                 return
+            detections_batch = self.predict_frames(batch_frames)
             if writer is None:
                 height, width = int(batch_frames[0].shape[0]), int(batch_frames[0].shape[1])
                 writer = open_video_writer(out_path, width=width, height=height, fps=meta.fps)
-            detections_batch = self.predict_frames(batch_frames)
             for frame_bgr, dets in zip(batch_frames, detections_batch, strict=True):
                 rendered = render_frame(frame_bgr, dets, self.render_config)
                 writer.write(rendered)
@@ -308,9 +329,12 @@ class SealVideoPredictor:
                 if len(batch_frames) >= self.inference_config.batch_size:
                     _flush_batch()
             _flush_batch()
+            succeeded = True
         finally:
             if writer is not None:
                 writer.release()
+                if not succeeded and out_path.exists():
+                    out_path.unlink()
 
         return VideoPredictionSummary(
             input_path=in_path,
@@ -338,12 +362,21 @@ class SealVideoPredictor:
             raise ValueError(f"No MP4 videos found to process under: {source}")
 
         single_file_target = source.is_file() and target.suffix.lower() == ".mp4"
+        video_pairs = [
+            (video, target if single_file_target else (target / video.name))
+            for video in videos
+        ]
+        for video, video_out in video_pairs:
+            if video.resolve() == video_out.resolve():
+                raise ValueError(
+                    f"Output video path cannot be the same as input video path: {video}"
+                )
+
         if not single_file_target:
             target.mkdir(parents=True, exist_ok=True)
 
         summaries: list[VideoPredictionSummary] = []
-        for idx, video in enumerate(videos, start=1):
-            video_out = target if single_file_target else (target / video.name)
+        for idx, (video, video_out) in enumerate(video_pairs, start=1):
             summary = self.predict_video(video, video_out)
             summaries.append(summary)
             if verbose:
