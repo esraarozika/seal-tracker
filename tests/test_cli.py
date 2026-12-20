@@ -267,10 +267,6 @@ def test_subcommand_registrars_support_runtime_type_hint_resolution(registrar: o
     ("command", "argv"),
     [
         (
-            "annotate",
-            ["annotate", "--frames-dir", "data/frames/", "--out", "data/annotations.json"],
-        ),
-        (
             "train",
             [
                 "train",

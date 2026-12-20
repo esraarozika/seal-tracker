@@ -58,7 +58,7 @@ Detailed task specifications (acceptance criteria, verification commands, depend
 
 ### Phase 2: Annotation Workflow & Overlay Renderer
 - [x] Task 3: Define annotation JSON schema with validation
-- [ ] Task 4: Build interactive polygon-keypoint annotation UI
+- [x] Task 4: Build interactive polygon-keypoint annotation UI
 - [ ] Task 5: Implement semi-transparent mask overlay renderer
 
 ### Checkpoint 2: Labeling & Visual Rendering Ready

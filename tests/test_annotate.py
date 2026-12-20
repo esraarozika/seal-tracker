@@ -11,10 +11,13 @@ import pytest
 from seal_tracker.annotate import (
     ANNOTATION_SCHEMA_VERSION,
     AnnotationDataset,
+    AnnotationSession,
+    AnnotationStage,
     FrameAnnotation,
     SealAnnotation,
     load_annotations,
     rasterize_seals_mask,
+    render_annotation_canvas,
     save_annotations,
     validate_dataset,
 )
@@ -178,3 +181,213 @@ def test_validate_dataset_accepts_valid_dataset_with_zero_seals() -> None:
         frames=(FrameAnnotation(frame="empty.png", width=320, height=240, seals=()),)
     )
     validate_dataset(ds)
+
+
+def _write_dummy_frames(frames_dir: Path, specs: list[tuple[str, int, int]]) -> None:
+    import cv2
+
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    for name, width, height in specs:
+        img = np.full((height, width, 3), 80, dtype=np.uint8)
+        assert cv2.imwrite(str(frames_dir / name), img)
+
+
+def test_annotation_session_state_transitions_undo_skip_and_commit(tmp_path: Path) -> None:
+    frames_dir = tmp_path / "frames"
+    _write_dummy_frames(
+        frames_dir,
+        [("0000_a.png", 320, 240), ("0001_b.png", 400, 300)],
+    )
+    out_json = tmp_path / "annotations" / "train_annotations.json"
+
+    session = AnnotationSession.from_directory(frames_dir, out_json)
+    assert session.current_index == 0
+    assert session.stage == AnnotationStage.POLYGON
+    assert session.saved_frame_count == 0
+
+    # Fewer than 3 vertices cannot close polygon
+    session.add_point((20, 20))
+    session.add_point((80, 20))
+    assert not session.advance_stage()
+    assert session.stage == AnnotationStage.POLYGON
+
+    # Undo removes last vertex, then add two more to reach 3 vertices
+    session.undo()
+    assert len(session.draft_polygon) == 1
+    session.add_point((80, 20))
+    session.add_point((80, 80))
+    session.add_point((20, 80))
+    assert session.advance_stage()
+    assert session.stage == AnnotationStage.HEAD
+
+    # Click head -> auto advances to TAIL
+    session.add_point((30, 50))
+    assert session.draft_head == (30, 50)
+    assert session.stage == AnnotationStage.TAIL
+
+    # Undo from TAIL clears head and returns to HEAD
+    session.undo()
+    assert session.draft_head is None
+    assert session.stage == AnnotationStage.HEAD
+
+    # Re-click head, skip occluded tail, add two flippers, undo one, commit seal
+    session.add_point((32, 50))
+    assert session.stage == AnnotationStage.TAIL
+    assert session.skip_part()
+    assert session.draft_tail is None
+    assert session.stage == AnnotationStage.FLIPPERS
+
+    session.add_point((50, 75))
+    session.add_point((60, 75))
+    session.undo()
+    assert session.draft_flippers == [(50, 75)]
+
+    assert session.advance_stage()
+    assert session.stage == AnnotationStage.POLYGON
+    assert len(session.current_seals) == 1
+    committed = session.current_seals[0]
+    assert committed.head == (32, 50)
+    assert committed.tail is None
+    assert committed.flippers == ((50, 75),)
+
+    # Auto-saved on commit
+    loaded = load_annotations(out_json)
+    assert len(loaded.frames) == 1
+    assert loaded.frames[0].frame == "0000_a.png"
+    assert len(loaded.frames[0].seals) == 1
+
+
+def test_annotation_session_empty_frame_navigation_and_resume(tmp_path: Path) -> None:
+    frames_dir = tmp_path / "frames"
+    _write_dummy_frames(
+        frames_dir,
+        [
+            ("0000_a.png", 320, 240),
+            ("0001_b.png", 320, 240),
+            ("0002_c.png", 200, 300),
+        ],
+    )
+    out_json = tmp_path / "train_annotations.json"
+
+    session = AnnotationSession.from_directory(frames_dir, out_json)
+    # Mark frame 0 as 0-seal hard negative -> auto-saves and advances to frame 1
+    session.mark_empty_frame(auto_advance=True)
+    assert session.current_index == 1
+    assert session.saved_frame_count == 1
+
+    # Annotate 1 seal on frame 1
+    for pt in ((10, 10), (90, 10), (90, 90)):
+        session.add_point(pt)
+    session.advance_stage()  # -> HEAD
+    session.add_point((20, 20))  # -> TAIL
+    session.add_point((85, 85))  # -> FLIPPERS
+    session.advance_stage()  # -> commit seal
+    assert session.saved_frame_count == 2
+
+    # Navigating previous and next preserves committed data
+    assert session.prev_frame()
+    assert session.current_index == 0
+    assert session.current_seals == []
+    assert session.next_frame()
+    assert session.current_index == 1
+    assert len(session.current_seals) == 1
+    session.save()
+
+    # Re-opening resumes cleanly at frame 2 (first unannotated frame) without clobbering 0 and 1
+    resumed = AnnotationSession.from_directory(frames_dir, out_json)
+    assert resumed.current_index == 2
+    assert resumed.current_frame_name == "0002_c.png"
+    assert resumed.saved_frame_count == 2
+    assert len(resumed.get_dataset().frames) == 2
+    assert resumed.get_dataset().frames[0].seals == ()
+    assert len(resumed.get_dataset().frames[1].seals) == 1
+
+
+def test_annotation_session_blocks_navigation_with_active_draft_until_cancelled(
+    tmp_path: Path,
+) -> None:
+    frames_dir = tmp_path / "frames"
+    _write_dummy_frames(frames_dir, [("0000_a.png", 100, 100), ("0001_b.png", 100, 100)])
+    out_json = tmp_path / "out.json"
+
+    session = AnnotationSession.from_directory(frames_dir, out_json)
+    session.add_point((10, 10))
+    assert not session.next_frame()
+    assert session.current_index == 0
+
+    session.cancel_draft()
+    assert session.next_frame()
+    assert session.current_index == 1
+
+
+def test_render_annotation_canvas_draws_preview_without_mutating_source(tmp_path: Path) -> None:
+    frames_dir = tmp_path / "frames"
+    _write_dummy_frames(frames_dir, [("0000_a.png", 320, 240)])
+    out_json = tmp_path / "out.json"
+
+    session = AnnotationSession.from_directory(frames_dir, out_json)
+    for pt in ((30, 30), (120, 30), (120, 120), (30, 120)):
+        session.add_point(pt)
+    session.advance_stage()
+    session.add_point((45, 50))
+    session.add_point((110, 110))
+    session.add_point((75, 115))
+    session.advance_stage()
+
+    # Also start a second draft polygon
+    session.add_point((180, 60))
+    session.add_point((240, 60))
+
+    raw = np.full((240, 320, 3), 50, dtype=np.uint8)
+    raw_copy = raw.copy()
+    canvas = render_annotation_canvas(raw, session)
+
+    assert canvas.shape == raw.shape
+    assert canvas.dtype == np.uint8
+    assert np.array_equal(raw, raw_copy)
+    assert not np.array_equal(canvas, raw)
+
+
+def test_cli_annotate_handles_missing_dir_and_delegates_to_ui(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from seal_tracker import annotate as annotate_mod
+    from seal_tracker.cli import main
+
+    missing_code = main(
+        [
+            "annotate",
+            "--frames-dir",
+            str(tmp_path / "does-not-exist"),
+            "--out",
+            str(tmp_path / "out.json"),
+        ]
+    )
+    assert missing_code == 1
+    assert "does not exist" in capsys.readouterr().err
+
+    called: dict[str, Path] = {}
+
+    def _fake_ui(frames_dir: Path | str, output_path: Path | str) -> AnnotationDataset:
+        called["frames_dir"] = Path(frames_dir)
+        called["output_path"] = Path(output_path)
+        return AnnotationDataset(
+            frames=(FrameAnnotation(frame="0000_a.png", width=64, height=64, seals=()),)
+        )
+
+    monkeypatch.setattr(annotate_mod, "run_annotation_ui", _fake_ui)
+    ok_code = main(
+        [
+            "annotate",
+            "--frames-dir",
+            str(tmp_path / "frames"),
+            "--out",
+            str(tmp_path / "train_annotations.json"),
+        ]
+    )
+    assert ok_code == 0
+    assert called["frames_dir"] == tmp_path / "frames"
+    assert called["output_path"] == tmp_path / "train_annotations.json"
+

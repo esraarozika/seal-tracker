@@ -98,14 +98,14 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 **Description:** Build the interactive click-to-label OpenCV workflow in `annotate.py` and wire `seal_tracker.cli annotate`. Match the Annolid Fig. 30/31 workflow: draw a seal polygon outline, then click `head` (red), `tail` (green), and visible `flippers` (blue), with undo, skip-occluded-part, multi-seal, 0-seal frame marking, frame navigation, and automatic save/resume so labeling ~100 frames is fast and resilient.
 
 **Acceptance criteria:**
-- [ ] Pure annotation session state machine (separate from `cv2.imshow` window calls) handles state transitions (`polygon` → `head` → `tail` → `flippers` → `commit seal`), undo last click/seal, skip occluded part, mark frame empty, and next/previous frame navigation, covered by headless CPU tests.
-- [ ] Opening an existing `train_annotations.json` resumes cleanly at the first unannotated frame without clobbering completed frames, and auto-saves atomically on every frame transition or quit.
-- [ ] Running `seal_tracker.cli annotate --frames-dir data/frames/ --out data/annotations/train_annotations.json` displays live semi-transparent polygon preview, colored part dots, frame progress counter, and keybinding hints on screen.
+- [x] Pure annotation session state machine (separate from `cv2.imshow` window calls) handles state transitions (`polygon` → `head` → `tail` → `flippers` → `commit seal`), undo last click/seal, skip occluded part, mark frame empty, and next/previous frame navigation, covered by headless CPU tests.
+- [x] Opening an existing `train_annotations.json` resumes cleanly at the first unannotated frame without clobbering completed frames, and auto-saves atomically on every frame transition or quit.
+- [x] Running `seal_tracker.cli annotate --frames-dir data/frames/ --out data/annotations/train_annotations.json` displays live semi-transparent polygon preview, colored part dots, frame progress counter, and keybinding hints on screen.
 
 **Verification:**
-- [ ] Tests pass: `uv run pytest tests/test_annotate.py -v`
-- [ ] Build succeeds: `uv run ruff check src/ tests/`
-- [ ] Manual check: Launch `annotate` on 2–3 extracted frames in `data/frames/`, label at least one multi-seal frame and one 0-seal frame, quit, relaunch to verify resume, and validate the saved JSON
+- [x] Tests pass: `uv run pytest tests/test_annotate.py -v`
+- [x] Build succeeds: `uv run ruff check src/ tests/`
+- [x] Manual check: Launch `annotate` on 2–3 extracted frames in `data/frames/`, label at least one multi-seal frame and one 0-seal frame, quit, relaunch to verify resume, and validate the saved JSON
 
 **Dependencies:** Task 2, Task 3
 

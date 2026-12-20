@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from seal_tracker.annotate import handle_annotate
 from seal_tracker.config import BackboneConfig, TrainConfig
 from seal_tracker.video import handle_extract_frames
 
@@ -74,7 +75,7 @@ def register_annotate_subcommand(subparsers: SubParsers) -> None:
         required=True,
         help="Output path for the structured annotations JSON file.",
     )
-    parser.set_defaults(handler=_unimplemented_handler("annotate"))
+    parser.set_defaults(handler=handle_annotate)
 
 
 def register_train_subcommand(subparsers: SubParsers) -> None:
