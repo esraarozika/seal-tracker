@@ -156,14 +156,14 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 **Description:** Implement `MaskHead`, connected `KeypointHead`, their combined `SealHeads` wrapper, and checkpoint save/load utilities in `heads.py`. `MaskHead` predicts seal mask logits from frozen DINOv3 dense patch features, and `KeypointHead` takes **both** the frozen DINOv3 patch features and `MaskHead`'s predicted seal mask probability map (aligned to feature spatial resolution) to predict 3-channel part heatmaps (`head`, `tail`, `flipper`).
 
 **Acceptance criteria:**
-- [ ] `MaskHead` applies a compact `1×1` projection bottleneck (keeping parameter count lightweight for any backbone width—1280 on ViT-H+ up to 4096 on ViT-7B—and casting incoming `bf16`/`fp16` features to `float32`) and maps `(B, C, H_p, W_p)` to mask logits `(B, 1, H_m, W_m)` for arbitrary non-square spatial grids (e.g., 16:9 drone and 9:16 portrait).
-- [ ] `KeypointHead` explicitly consumes both `(B, C, H_p, W_p)` patch features (via its compact projection) and `MaskHead`'s sigmoid mask map (aligned to `(H_p, W_p)`), outputting 3-channel logits `(B, 3, H_k, W_k)`; unit tests assert that perturbing the input mask map changes `KeypointHead`'s output.
-- [ ] `save_checkpoint` / `load_checkpoint` round-trips head weights and `HeadConfig` metadata (`artifacts/heads.pt`, never storing DINOv3 weights) with exact tensor equality, and a unit test with a dummy frozen backbone verifies `requires_grad=False` and zero parameter drift across a training step.
+- [x] `MaskHead` applies a compact `1×1` projection bottleneck (keeping parameter count lightweight for any backbone width—1280 on ViT-H+ up to 4096 on ViT-7B—and casting incoming `bf16`/`fp16` features to `float32`) and maps `(B, C, H_p, W_p)` to mask logits `(B, 1, H_m, W_m)` for arbitrary non-square spatial grids (e.g., 16:9 drone and 9:16 portrait).
+- [x] `KeypointHead` explicitly consumes both `(B, C, H_p, W_p)` patch features (via its compact projection) and `MaskHead`'s sigmoid mask map (aligned to `(H_p, W_p)`), outputting 3-channel logits `(B, 3, H_k, W_k)`; unit tests assert that perturbing the input mask map changes `KeypointHead`'s output.
+- [x] `save_checkpoint` / `load_checkpoint` round-trips head weights and `HeadConfig` metadata (`artifacts/heads.pt`, never storing DINOv3 weights) with exact tensor equality, and a unit test with a dummy frozen backbone verifies `requires_grad=False` and zero parameter drift across a training step.
 
 **Verification:**
-- [ ] Tests pass: `uv run pytest tests/test_heads.py -v`
-- [ ] Build succeeds: `uv run ruff check src/ tests/`
-- [ ] Manual check: Inspect parameter counts of `MaskHead` and `KeypointHead` to confirm both stay lightweight (suitable for ~100 training frames)
+- [x] Tests pass: `uv run pytest tests/test_heads.py -v`
+- [x] Build succeeds: `uv run ruff check src/ tests/`
+- [x] Manual check: Inspect parameter counts of `MaskHead` and `KeypointHead` to confirm both stay lightweight (suitable for ~100 training frames)
 
 **Dependencies:** Task 1
 

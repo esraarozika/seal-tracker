@@ -67,7 +67,7 @@ Detailed task specifications (acceptance criteria, verification commands, depend
 - [x] Human can begin annotating the ~100 frames locally in parallel with Phases 3–4
 
 ### Phase 3: Frozen DINOv3 Backbone & Connected Two-Head Architecture
-- [ ] Task 6: Implement connected two-head PyTorch architecture
+- [x] Task 6: Implement connected two-head PyTorch architecture
 - [ ] Task 7: Implement frozen DINOv3 backbone feature extractor
 
 ### Checkpoint 3: Core Model & Backbone Verified (Fail-Fast Gate)
