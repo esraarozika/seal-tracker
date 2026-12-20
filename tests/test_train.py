@@ -850,3 +850,169 @@ def test_cli_train_validates_inputs_before_loading_backbone(
     assert "directory" in capsys.readouterr().err
 
 
+def test_extract_cached_samples_aligns_flipped_image_features_with_flipped_targets(
+    tmp_path: Path,
+) -> None:
+    from seal_tracker.backbone import FeatureCache
+    from seal_tracker.train import _extract_cached_samples
+
+    class _SpatialPoolBackbone(nn.Module):
+        """Preserves spatial intensity per patch so feature location mirrors image location."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.config = SimpleNamespace(
+                hidden_size=8,
+                patch_size=16,
+                num_register_tokens=0,
+            )
+            self.dummy = nn.Parameter(torch.zeros(1))
+
+        def forward(self, pixel_values: torch.Tensor) -> SimpleNamespace:
+            pooled = nn.functional.avg_pool2d(pixel_values[:, :1], kernel_size=16, stride=16)
+            grid = pooled.expand(-1, 8, -1, -1)
+            bsz, ch, _hp, _wp = grid.shape
+            patches = grid.flatten(2).transpose(1, 2)
+            cls = torch.zeros(bsz, 1, ch, device=pixel_values.device, dtype=pixel_values.dtype)
+            return SimpleNamespace(last_hidden_state=torch.cat([cls, patches], dim=1))
+
+    frames_dir = tmp_path / "spatial_frames"
+    frames_dir.mkdir()
+    # Dark image with a single bright rectangle strictly in the top-left quadrant
+    img = np.zeros((96, 160, 3), dtype=np.uint8)
+    img[0:32, 0:48] = 255
+    assert cv2.imwrite(str(frames_dir / "quad.png"), img)
+
+    frame_ann = FrameAnnotation(
+        frame="quad.png",
+        width=160,
+        height=96,
+        seals=(
+            SealAnnotation(
+                polygon=((0, 0), (47, 0), (47, 31), (0, 31)),
+                head=(12, 12),
+                tail=(36, 20),
+                flippers=(),
+            ),
+        ),
+    )
+    backbone = FrozenDinoV3Backbone.from_model(
+        _SpatialPoolBackbone(),
+        config=BackboneConfig(
+            model_id="dummy/spatial",
+            max_long_side=160,
+            device="cpu",
+            dtype="float32",
+        ),
+    )
+    cache = FeatureCache(
+        cache_dir=tmp_path / "spatial_cache",
+        model_id="dummy/spatial",
+        max_long_side=160,
+        storage_dtype="bfloat16",
+    )
+    samples = _extract_cached_samples(
+        [frame_ann],
+        frames_dir=frames_dir,
+        backbone=backbone,
+        cache=cache,
+        head_config=HeadConfig(upsample_factor=2),
+        train_config=TrainConfig(enable_hflip=True, enable_vflip=True),
+        include_augmentations=True,
+    )
+    by_tag = {s.transform_tag: s for s in samples}
+    assert set(by_tag.keys()) == {"orig", "hflip", "vflip"}
+
+    def _peak_quadrant(grid_2d: torch.Tensor) -> tuple[str, str]:
+        h, w = grid_2d.shape
+        flat_idx = int(torch.argmax(grid_2d).item())
+        y, x = divmod(flat_idx, w)
+        return ("top" if y < h // 2 else "bottom"), ("left" if x < w // 2 else "right")
+
+    expected = {
+        "orig": ("top", "left"),
+        "hflip": ("top", "right"),
+        "vflip": ("bottom", "left"),
+    }
+    for tag, quad in expected.items():
+        sample = by_tag[tag]
+        assert _peak_quadrant(sample.features[0].float()) == quad
+        assert _peak_quadrant(sample.mask_target[0]) == quad
+        assert _peak_quadrant(sample.keypoint_target[0]) == quad
+
+
+def test_train_heads_evaluates_validation_in_eval_mode_with_dropout(tmp_path: Path) -> None:
+    torch.manual_seed(0)
+    frames_dir, ann_path = _make_synthetic_dataset(tmp_path)
+    ckpt_path = tmp_path / "dropout_heads.pt"
+
+    backbone = FrozenDinoV3Backbone.from_model(
+        _DummyTinyViT(hidden_size=24, patch_size=16),
+        config=BackboneConfig(
+            model_id="dummy/dropout-eval",
+            max_long_side=160,
+            device="cpu",
+            dtype="float32",
+        ),
+    )
+    train_cfg = TrainConfig(
+        epochs=4,
+        batch_size=4,
+        learning_rate=1e-2,
+        val_split=0.2,
+        seed=42,
+        enable_hflip=False,
+        enable_vflip=False,
+        cache_dir=str(tmp_path / "dropout_cache"),
+    )
+    head_cfg = HeadConfig(proj_dim=16, hidden_dim=16, dropout=0.8, upsample_factor=2)
+
+    result = train_heads(
+        frames_dir=frames_dir,
+        annotations_path=ann_path,
+        out_path=ckpt_path,
+        backbone=backbone,
+        train_config=train_cfg,
+        head_config=head_cfg,
+        verbose=False,
+    )
+
+    # Re-evaluate the saved best checkpoint in eval() mode on the exact held-out val frame
+    # using bfloat16-cached features; if validation had left Dropout2d(0.8) active, val_loss
+    # would diverge sharply from deterministic eval() loss.
+    from seal_tracker.annotate import load_annotations
+    from seal_tracker.train import _split_frame_annotations
+
+    _, val_anns = _split_frame_annotations(
+        load_annotations(ann_path).frames,
+        val_split=train_cfg.val_split,
+        seed=train_cfg.seed,
+    )
+    assert len(val_anns) == 1
+    val_ann = val_anns[0]
+    val_img = cv2.imread(str(frames_dir / val_ann.frame), cv2.IMREAD_COLOR)
+    assert val_img is not None
+
+    reloaded, _ = load_checkpoint(ckpt_path, map_location="cpu")
+    reloaded.eval()
+    with torch.no_grad():
+        feats = backbone.extract_patch_features([val_img]).to(dtype=torch.bfloat16)
+        preds = reloaded(feats)
+        hp, wp = int(feats.shape[2]), int(feats.shape[3])
+        m_t, k_t, v_t = build_frame_targets(
+            val_ann,
+            out_hw=(hp * head_cfg.upsample_factor, wp * head_cfg.upsample_factor),
+            heatmap_sigma=train_cfg.heatmap_sigma,
+        )
+        eval_val_loss, _, _ = compute_joint_loss(
+            preds.mask_logits,
+            preds.keypoint_logits,
+            m_t.unsqueeze(0),
+            k_t.unsqueeze(0),
+            v_t.unsqueeze(0),
+            train_cfg,
+        )
+
+    assert float(eval_val_loss) == pytest.approx(result.best_loss, abs=1e-4)
+
+

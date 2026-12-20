@@ -660,3 +660,32 @@ def test_cli_predict_validates_inputs_before_loading_backbone(
     assert "model_id" in capsys.readouterr().err
 
 
+def test_predictor_enforces_eval_mode_for_deterministic_inference_with_dropout() -> None:
+    torch.manual_seed(0)
+    backbone = FrozenDinoV3Backbone.from_model(
+        _DummyBackboneModel(hidden_size=24),
+        config=BackboneConfig(max_long_side=160, device="cpu", dtype="float32"),
+    )
+    heads = SealHeads(
+        in_channels=24,
+        config=HeadConfig(proj_dim=16, hidden_dim=16, dropout=0.8, upsample_factor=2),
+    )
+    heads.train()  # Explicitly start in training mode before constructing predictor
+    predictor = SealVideoPredictor(
+        backbone=backbone,
+        heads=heads,
+        inference_config=InferenceConfig(mask_threshold=0.4, min_mask_area=1),
+    )
+
+    assert predictor.heads.training is False
+
+    frame = np.full((96, 160, 3), 120, dtype=np.uint8)
+    with torch.no_grad():
+        feats = backbone.extract_patch_features([frame])
+        out_first = predictor.heads(feats)
+        out_second = predictor.heads(feats)
+
+    assert torch.equal(out_first.mask_logits, out_second.mask_logits)
+    assert torch.equal(out_first.keypoint_logits, out_second.keypoint_logits)
+
+
