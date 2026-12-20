@@ -365,7 +365,7 @@ class FeatureCache:
         *,
         model_id: str,
         max_long_side: int,
-        storage_dtype: str = "float16",
+        storage_dtype: str = "bfloat16",
     ) -> None:
         if storage_dtype not in _DTYPE_MAP:
             raise ValueError(

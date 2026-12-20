@@ -335,3 +335,43 @@ def test_from_pretrained_does_not_misclassify_non_auth_token_errors_and_warns_on
         backbone = FrozenDinoV3Backbone.from_pretrained(cfg)
     assert backbone.image_mean == (0.485, 0.456, 0.406)
 
+
+def test_feature_cache_defaults_to_bfloat16_and_avoids_fp16_overflow(tmp_path: Path) -> None:
+    cache = FeatureCache(
+        cache_dir=tmp_path / "default_cache",
+        model_id="facebook/dinov3-vith16plus-pretrain-lvd1689m",
+        max_long_side=896,
+    )
+    frame = np.zeros((32, 48, 3), dtype=np.uint8)
+    tensor = cache.get_or_compute(
+        frame,
+        "orig",
+        lambda: torch.full((1, 8, 2, 3), 70_000.0, dtype=torch.float32),
+    )
+
+    assert cache.storage_dtype == torch.bfloat16
+    assert tensor.dtype == torch.bfloat16
+    assert torch.isfinite(tensor).all()
+
+
+def test_resolve_device_and_dtype_handles_cuda_bfloat16_and_float16_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda: True)
+    device, dtype = resolve_device_and_dtype(BackboneConfig(device=None, dtype="bfloat16"))
+    assert device == torch.device("cuda")
+    assert dtype == torch.bfloat16
+
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda: False)
+    device, dtype = resolve_device_and_dtype(BackboneConfig(device=None, dtype="bfloat16"))
+    assert device == torch.device("cuda")
+    assert dtype == torch.float16
+
+    device_fp32, dtype_fp32 = resolve_device_and_dtype(
+        BackboneConfig(device="cuda:0", dtype="float32")
+    )
+    assert device_fp32 == torch.device("cuda:0")
+    assert dtype_fp32 == torch.float32
+
