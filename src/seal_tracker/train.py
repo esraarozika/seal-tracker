@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import math
 import random
 import sys
 from collections import defaultdict
@@ -444,6 +445,8 @@ def train_heads(
                 valid_t,
                 t_cfg,
             )
+            if not torch.isfinite(loss):
+                raise RuntimeError(f"Non-finite training loss encountered at epoch {epoch}")
 
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
@@ -491,6 +494,10 @@ def train_heads(
                         valid_t,
                         t_cfg,
                     )
+                    if not torch.isfinite(loss):
+                        raise RuntimeError(
+                            f"Non-finite validation loss encountered at epoch {epoch}"
+                        )
 
                     bsz = len(batch)
                     val_total_sum += float(loss.item()) * bsz
@@ -528,6 +535,9 @@ def train_heads(
 
     if isinstance(backbone, nn.Module):
         assert_backbone_frozen(backbone)
+
+    if not math.isfinite(best_loss):
+        raise RuntimeError("Training completed without a finite monitored loss")
 
     heads.load_state_dict(best_state)
     ckpt_path = Path(out_path)

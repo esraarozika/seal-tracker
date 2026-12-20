@@ -459,3 +459,145 @@ def test_train_heads_caches_bfloat16_without_fp16_overflow_and_handles_mixed_res
     assert sample_cached.dtype == torch.bfloat16
     assert torch.isfinite(sample_cached).all()
 
+
+def test_build_frame_targets_masks_occluded_tail_region() -> None:
+    frame_ann = FrameAnnotation(
+        frame="occluded_tail.png",
+        width=160,
+        height=96,
+        seals=(
+            SealAnnotation(
+                polygon=((20, 20), (80, 20), (80, 76), (20, 76)),
+                head=(30, 48),
+                tail=None,
+                flippers=(),
+            ),
+        ),
+    )
+    _mask, kp, valid = build_frame_targets(frame_ann, out_hw=(24, 40), heatmap_sigma=1.5)
+
+    assert float(kp[0].max()) > 0.85
+    assert float(kp[1].max()) == 0.0
+    # Center of seal polygon (x=50/160*40=12.5 -> 12, y=48/96*24=12) is masked on tail channel
+    assert float(valid[1, 12, 12]) == 0.0
+    assert float(valid[0, 12, 12]) == 1.0
+    # Background outside seal stays valid on tail channel
+    assert float(valid[1, 0, 0]) == 1.0
+
+
+def test_train_heads_keeps_validation_frames_unaugmented(tmp_path: Path) -> None:
+    frames_dir = tmp_path / "asym_frames"
+    frames_dir.mkdir(parents=True)
+    frame_anns: list[FrameAnnotation] = []
+    for idx in range(4):
+        name = f"{idx:04d}_asym.png"
+        # Asymmetric visual marker per frame so orig, hflip, and vflip all hash distinctly
+        img = np.full((96, 160, 3), 60 + idx * 10, dtype=np.uint8)
+        img[8:28, 10 + idx * 4 : 34 + idx * 4] = (200, 50, 30)
+        assert cv2.imwrite(str(frames_dir / name), img)
+        frame_anns.append(
+            FrameAnnotation(
+                frame=name,
+                width=160,
+                height=96,
+                seals=(
+                    SealAnnotation(
+                        polygon=((16, 16), (64, 16), (64, 64), (16, 64)),
+                        head=(24, 32),
+                        tail=(56, 48),
+                        flippers=(),
+                    ),
+                ),
+            )
+        )
+    ann_path = tmp_path / "asym_annotations.json"
+    save_annotations(AnnotationDataset(frames=tuple(frame_anns)), ann_path)
+
+    backbone = FrozenDinoV3Backbone.from_model(
+        _DummyTinyViT(hidden_size=24, patch_size=16),
+        config=BackboneConfig(
+            model_id="dummy/val-no-aug",
+            max_long_side=160,
+            device="cpu",
+            dtype="float32",
+        ),
+    )
+    cache_dir = tmp_path / "val_no_aug_cache"
+    train_heads(
+        frames_dir=frames_dir,
+        annotations_path=ann_path,
+        out_path=tmp_path / "heads.pt",
+        backbone=backbone,
+        train_config=TrainConfig(
+            epochs=2,
+            batch_size=4,
+            val_split=0.25,
+            enable_hflip=True,
+            enable_vflip=True,
+            cache_dir=str(cache_dir),
+        ),
+        head_config=HeadConfig(proj_dim=16, hidden_dim=16, dropout=0.0, upsample_factor=2),
+        verbose=False,
+    )
+
+    # 3 train frames * 3 views (orig/hflip/vflip) + 1 val frame * 1 view (orig only) = 10
+    assert len(list(cache_dir.glob("*.pt"))) == 10
+
+
+def test_train_heads_fails_fast_on_non_finite_loss_without_writing_checkpoint(
+    tmp_path: Path,
+) -> None:
+    frames_dir, ann_path = _make_synthetic_dataset(tmp_path)
+    ckpt_path = tmp_path / "artifacts" / "diverged.pt"
+
+    class _NaNBackbone(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.config = SimpleNamespace(
+                hidden_size=16,
+                patch_size=16,
+                num_register_tokens=0,
+            )
+            self.dummy = nn.Parameter(torch.zeros(1))
+
+        def forward(self, pixel_values: torch.Tensor) -> SimpleNamespace:
+            bsz, _, h, w = pixel_values.shape
+            num_patches = (h // 16) * (w // 16)
+            tokens = torch.full(
+                (bsz, 1 + num_patches, 16),
+                float("nan"),
+                device=pixel_values.device,
+                dtype=pixel_values.dtype,
+            )
+            return SimpleNamespace(last_hidden_state=tokens)
+
+    backbone = FrozenDinoV3Backbone.from_model(
+        _NaNBackbone(),
+        config=BackboneConfig(
+            model_id="dummy/nan-backbone",
+            max_long_side=160,
+            device="cpu",
+            dtype="float32",
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="[Nn]on-finite"):
+        train_heads(
+            frames_dir=frames_dir,
+            annotations_path=ann_path,
+            out_path=ckpt_path,
+            backbone=backbone,
+            train_config=TrainConfig(
+                epochs=3,
+                batch_size=2,
+                val_split=0.2,
+                enable_hflip=False,
+                enable_vflip=False,
+                cache_dir=str(tmp_path / "nan_cache"),
+            ),
+            head_config=HeadConfig(proj_dim=16, hidden_dim=16, dropout=0.0, upsample_factor=2),
+            verbose=False,
+        )
+
+    assert not ckpt_path.exists()
+
