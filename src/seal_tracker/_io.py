@@ -36,19 +36,10 @@ def atomic_write_path(
 
 def atomic_write_json(path: Path | str, payload: Mapping[str, Any]) -> None:
     """Atomically serialize a JSON mapping with UTF-8 encoding and trailing newline."""
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{target.name}.",
-        suffix=".tmp",
-        dir=str(target.parent),
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+
+    def _write(tmp_path: Path) -> None:
+        with tmp_path.open("w", encoding="utf-8") as handle:
             json.dump(payload, handle, indent=2)
             handle.write("\n")
-        os.replace(tmp_name, target)
-    except BaseException:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
+
+    atomic_write_path(path, _write)

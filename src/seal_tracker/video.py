@@ -99,18 +99,13 @@ def inspect_video(video_path: Path | str, *, exact_count: bool = False) -> Video
         raw_fps = float(cap.get(cv2.CAP_PROP_FPS))
         fps = raw_fps if (math.isfinite(raw_fps) and raw_fps > 0.0) else DEFAULT_FALLBACK_FPS
 
-        if exact_count:
+        reported = 0 if exact_count else int(round(float(cap.get(cv2.CAP_PROP_FRAME_COUNT))))
+        if reported > 0:
+            frame_count = reported
+        else:
             frame_count = 1
             while cap.grab():
                 frame_count += 1
-        else:
-            reported = int(round(float(cap.get(cv2.CAP_PROP_FRAME_COUNT))))
-            if reported > 0:
-                frame_count = reported
-            else:
-                frame_count = 1
-                while cap.grab():
-                    frame_count += 1
 
         return VideoMetadata(
             path=path,
@@ -189,12 +184,6 @@ def compute_frame_quotas(frame_counts: Sequence[int], total_frames: int) -> list
         if not eligible:
             break
         base_share, extra = divmod(remaining, len(eligible))
-        if base_share == 0:
-            for idx in eligible[:extra]:
-                quotas[idx] += 1
-                remaining -= 1
-            break
-
         allocated = 0
         for pos, idx in enumerate(eligible):
             target_add = base_share + (1 if pos < extra else 0)
