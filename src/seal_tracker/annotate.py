@@ -65,6 +65,25 @@ class AnnotationStage(str, Enum):
     FLIPPERS = "flippers"
 
 
+def _read_manifest_filenames(manifest_path: Path) -> list[str]:
+    if not manifest_path.is_file():
+        return []
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (ValueError, TypeError, OSError):
+        return []
+    if not isinstance(manifest, dict):
+        return []
+    raw_frames = manifest.get("frames")
+    if not isinstance(raw_frames, list):
+        return []
+    return [
+        item["filename"]
+        for item in raw_frames
+        if isinstance(item, dict) and isinstance(item.get("filename"), str)
+    ]
+
+
 def _discover_frame_paths(frames_dir: Path) -> list[Path]:
     if not frames_dir.is_dir():
         raise FileNotFoundError(f"Frames directory does not exist: {frames_dir}")
@@ -77,22 +96,10 @@ def _discover_frame_paths(frames_dir: Path) -> list[Path]:
     if not pngs:
         raise ValueError(f"No PNG frames found in directory: {frames_dir}")
 
-    manifest_path = frames_dir / "manifest.json"
     ordered: list[Path] = []
-    if manifest_path.is_file():
-        try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            raw_frames = manifest.get("frames", []) if isinstance(manifest, dict) else []
-            if isinstance(raw_frames, list):
-                for item in raw_frames:
-                    if not isinstance(item, dict):
-                        continue
-                    name = item.get("filename")
-                    if isinstance(name, str) and name in pngs:
-                        ordered.append(pngs.pop(name))
-        except (ValueError, TypeError, OSError):
-            pass
-
+    for name in _read_manifest_filenames(frames_dir / "manifest.json"):
+        if name in pngs:
+            ordered.append(pngs.pop(name))
     ordered.extend(pngs[name] for name in sorted(pngs))
     return ordered
 
@@ -413,6 +420,30 @@ class AnnotationSession:
         save_annotations(self.get_dataset(), self.output_path)
 
 
+_STAGE_PROMPTS: dict[AnnotationStage, tuple[str, tuple[int, int, int]]] = {
+    AnnotationStage.POLYGON: (
+        "STEP: Outline POLYGON (3+ left-clicks, Enter/Space/Right-Click to close)",
+        (0, 255, 255),
+    ),
+    AnnotationStage.HEAD: (
+        "STEP: Click HEAD [Red] (or 's'/Right-Click to skip if occluded)",
+        (80, 120, 255),
+    ),
+    AnnotationStage.TAIL: (
+        "STEP: Click TAIL [Green] (or 's'/Right-Click to skip if occluded)",
+        (80, 255, 120),
+    ),
+    AnnotationStage.FLIPPERS: (
+        "STEP: Click visible FLIPPERS [Blue] (Enter/Space/Right-Click to commit seal)",
+        (255, 170, 80),
+    ),
+}
+_HUD_KEYS_HINT: str = (
+    "L-Click:Add  Enter/Space/R-Click:Advance  s:Skip  u:Undo  "
+    "c:Cancel  0:No-Seal  n/p:Next/Prev  w:Save  q:Quit"
+)
+
+
 def _draw_dot(
     canvas: np.ndarray,
     point: Point,
@@ -423,43 +454,56 @@ def _draw_dot(
     cv2.circle(canvas, point, radius, color_bgr, thickness=-1, lineType=cv2.LINE_AA)
 
 
-def render_annotation_canvas(
-    frame_bgr: np.ndarray,
-    session: AnnotationSession,
-    *,
-    cursor: Point | None = None,
-) -> np.ndarray:
-    """Render live polygon mask preview, part dots, progress HUD, and keybinding hints."""
-    canvas = frame_bgr.copy()
+def _draw_seal_keypoints(
+    canvas: np.ndarray,
+    head: Point | None,
+    tail: Point | None,
+    flippers: Sequence[Point],
+) -> None:
+    if head is not None:
+        _draw_dot(canvas, head, COLOR_HEAD_BGR)
+    if tail is not None:
+        _draw_dot(canvas, tail, COLOR_TAIL_BGR)
+    for flipper in flippers:
+        _draw_dot(canvas, flipper, COLOR_FLIPPER_BGR)
+
+
+def _blend_hud_strip(canvas: np.ndarray, y0: int, y1: int) -> None:
+    roi = canvas[y0:y1, :]
+    bg = np.full_like(roi, (20, 20, 20), dtype=np.uint8)
+    cv2.addWeighted(bg, 0.72, roi, 0.28, 0.0, dst=roi)
+
+
+def _draw_committed_seals(canvas: np.ndarray, seals: Sequence[SealAnnotation]) -> None:
+    if not seals:
+        return
     height, width = canvas.shape[:2]
+    union_mask = rasterize_seals_mask(seals, width=width, height=height)
+    overlay = canvas.copy()
+    overlay[union_mask] = COLOR_MASK_BGR
+    cv2.addWeighted(overlay, MASK_ALPHA, canvas, 1.0 - MASK_ALPHA, 0.0, dst=canvas)
 
-    # Draw committed seals with semi-transparent mask + solid contour + RGB dots
-    if session.current_seals:
-        union_mask = rasterize_seals_mask(session.current_seals, width=width, height=height)
-        overlay = canvas.copy()
-        overlay[union_mask] = COLOR_MASK_BGR
-        cv2.addWeighted(overlay, MASK_ALPHA, canvas, 1.0 - MASK_ALPHA, 0.0, dst=canvas)
+    for seal in seals:
+        poly = np.asarray(seal.polygon, dtype=np.int32).reshape((-1, 1, 2))
+        cv2.polylines(
+            canvas,
+            [poly],
+            isClosed=True,
+            color=COLOR_MASK_BGR,
+            thickness=2,
+            lineType=cv2.LINE_AA,
+        )
+        _draw_seal_keypoints(canvas, seal.head, seal.tail, seal.flippers)
 
-        for seal in session.current_seals:
-            poly = np.asarray(seal.polygon, dtype=np.int32).reshape((-1, 1, 2))
-            cv2.polylines(
-                canvas,
-                [poly],
-                isClosed=True,
-                color=COLOR_MASK_BGR,
-                thickness=2,
-                lineType=cv2.LINE_AA,
-            )
-            if seal.head is not None:
-                _draw_dot(canvas, seal.head, COLOR_HEAD_BGR)
-            if seal.tail is not None:
-                _draw_dot(canvas, seal.tail, COLOR_TAIL_BGR)
-            for flipper in seal.flippers:
-                _draw_dot(canvas, flipper, COLOR_FLIPPER_BGR)
 
-    # Draw in-progress draft polygon & keypoints
+def _draw_active_draft(
+    canvas: np.ndarray,
+    session: AnnotationSession,
+    cursor: Point | None,
+) -> None:
     draft_color = (0, 255, 255)  # Bright yellow for active draft
     if session.draft_polygon:
+        height, width = canvas.shape[:2]
         pts = np.asarray(session.draft_polygon, dtype=np.int32).reshape((-1, 1, 2))
         is_closed = session.stage != AnnotationStage.POLYGON
         if is_closed and len(session.draft_polygon) >= 3:
@@ -488,33 +532,12 @@ def render_annotation_canvas(
         for pt in session.draft_polygon:
             cv2.circle(canvas, pt, 4, draft_color, thickness=-1, lineType=cv2.LINE_AA)
 
-    if session.draft_head is not None:
-        _draw_dot(canvas, session.draft_head, COLOR_HEAD_BGR)
-    if session.draft_tail is not None:
-        _draw_dot(canvas, session.draft_tail, COLOR_TAIL_BGR)
-    for flipper in session.draft_flippers:
-        _draw_dot(canvas, flipper, COLOR_FLIPPER_BGR)
+    _draw_seal_keypoints(canvas, session.draft_head, session.draft_tail, session.draft_flippers)
 
-    # Top progress + stage HUD bar
-    stage_prompts = {
-        AnnotationStage.POLYGON: (
-            "STEP: Outline POLYGON (3+ left-clicks, Enter/Space/Right-Click to close)",
-            (0, 255, 255),
-        ),
-        AnnotationStage.HEAD: (
-            "STEP: Click HEAD [Red] (or 's'/Right-Click to skip if occluded)",
-            (80, 120, 255),
-        ),
-        AnnotationStage.TAIL: (
-            "STEP: Click TAIL [Green] (or 's'/Right-Click to skip if occluded)",
-            (80, 255, 120),
-        ),
-        AnnotationStage.FLIPPERS: (
-            "STEP: Click visible FLIPPERS [Blue] (Enter/Space/Right-Click to commit seal)",
-            (255, 170, 80),
-        ),
-    }
-    prompt_text, prompt_color = stage_prompts[session.stage]
+
+def _draw_hud_bars(canvas: np.ndarray, session: AnnotationSession) -> None:
+    height, width = canvas.shape[:2]
+    prompt_text, prompt_color = _STAGE_PROMPTS[session.stage]
     saved_tag = "SAVED" if session.is_current_frame_saved else "UNSAVED"
     header_line = (
         f"Frame {session.current_index + 1}/{session.total_frames} "
@@ -523,9 +546,7 @@ def render_annotation_canvas(
     )
 
     hud_height = min(68, max(44, height // 8))
-    top_roi = canvas[:hud_height, :]
-    top_bg = np.full_like(top_roi, (20, 20, 20), dtype=np.uint8)
-    cv2.addWeighted(top_bg, 0.72, top_roi, 0.28, 0.0, dst=top_roi)
+    _blend_hud_strip(canvas, 0, hud_height)
 
     font = cv2.FONT_HERSHEY_SIMPLEX
     scale = max(0.42, min(0.58, width / 2200.0))
@@ -543,18 +564,11 @@ def render_annotation_canvas(
             cv2.LINE_AA,
         )
 
-    # Bottom compact keybinding bar
     footer_height = min(26, max(20, height // 24))
-    bot_roi = canvas[height - footer_height :, :]
-    bot_bg = np.full_like(bot_roi, (20, 20, 20), dtype=np.uint8)
-    cv2.addWeighted(bot_bg, 0.72, bot_roi, 0.28, 0.0, dst=bot_roi)
-    keys_hint = (
-        "L-Click:Add  Enter/Space/R-Click:Advance  s:Skip  u:Undo  "
-        "c:Cancel  0:No-Seal  n/p:Next/Prev  w:Save  q:Quit"
-    )
+    _blend_hud_strip(canvas, height - footer_height, height)
     cv2.putText(
         canvas,
-        keys_hint,
+        _HUD_KEYS_HINT,
         (10, height - 7),
         font,
         max(0.36, scale * 0.82),
@@ -562,6 +576,19 @@ def render_annotation_canvas(
         1,
         cv2.LINE_AA,
     )
+
+
+def render_annotation_canvas(
+    frame_bgr: np.ndarray,
+    session: AnnotationSession,
+    *,
+    cursor: Point | None = None,
+) -> np.ndarray:
+    """Render live polygon mask preview, part dots, progress HUD, and keybinding hints."""
+    canvas = frame_bgr.copy()
+    _draw_committed_seals(canvas, session.current_seals)
+    _draw_active_draft(canvas, session, cursor)
+    _draw_hud_bars(canvas, session)
     return canvas
 
 
@@ -579,19 +606,12 @@ def dispatch_key(session: AnnotationSession, key_raw: int) -> bool:
     """Apply an OpenCV `waitKeyEx` keycode to `session`; returns `False` when quitting."""
     if key_raw < 0:
         return True
-    if key_raw in _NEXT_FRAME_EXT_KEYS:
-        session.next_frame()
-        return True
-    if key_raw in _PREV_FRAME_EXT_KEYS:
-        session.prev_frame()
-        return True
-
-    # Strip high X11 modifier bits (e.g., NumLock 0x100000) while keeping 16-bit keysyms intact.
+    # Check both full codes (24-bit Windows arrows) and 16-bit keysyms (stripping X11 lock bits).
     key_sym = key_raw & 0xFFFF
-    if key_sym in _NEXT_FRAME_EXT_KEYS:
+    if key_raw in _NEXT_FRAME_EXT_KEYS or key_sym in _NEXT_FRAME_EXT_KEYS:
         session.next_frame()
         return True
-    if key_sym in _PREV_FRAME_EXT_KEYS:
+    if key_raw in _PREV_FRAME_EXT_KEYS or key_sym in _PREV_FRAME_EXT_KEYS:
         session.prev_frame()
         return True
     key_sym = _X11_CONTROL_KEYSYM_TO_ASCII.get(key_sym, key_sym)
