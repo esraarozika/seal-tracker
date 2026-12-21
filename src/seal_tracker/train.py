@@ -161,26 +161,17 @@ def build_frame_targets(
 
     for seal in frame_ann.seals:
         seal_mask_out: np.ndarray | None = None
-        if seal.head is not None:
-            hx, hy = _proj(seal.head)
-            _stamp_gaussian(kp_arr[0], hx, hy, sigma=heatmap_sigma)
-        else:
-            seal_mask_out = _resize_binary_mask(
-                rasterize_polygon_mask(seal.polygon, frame_ann.width, frame_ann.height),
-                out_hw=out_hw,
-            )
-            valid_arr[0, seal_mask_out > 0.5] = 0.0
-
-        if seal.tail is not None:
-            tx, ty = _proj(seal.tail)
-            _stamp_gaussian(kp_arr[1], tx, ty, sigma=heatmap_sigma)
-        else:
-            if seal_mask_out is None:
-                seal_mask_out = _resize_binary_mask(
-                    rasterize_polygon_mask(seal.polygon, frame_ann.width, frame_ann.height),
-                    out_hw=out_hw,
-                )
-            valid_arr[1, seal_mask_out > 0.5] = 0.0
+        for channel_idx, keypoint in ((0, seal.head), (1, seal.tail)):
+            if keypoint is not None:
+                gx, gy = _proj(keypoint)
+                _stamp_gaussian(kp_arr[channel_idx], gx, gy, sigma=heatmap_sigma)
+            else:
+                if seal_mask_out is None:
+                    seal_mask_out = _resize_binary_mask(
+                        rasterize_polygon_mask(seal.polygon, frame_ann.width, frame_ann.height),
+                        out_hw=out_hw,
+                    )
+                valid_arr[channel_idx, seal_mask_out > 0.5] = 0.0
 
         for flipper in seal.flippers:
             fx, fy = _proj(flipper)
@@ -248,9 +239,11 @@ def _iter_shape_grouped_batches(
     samples: Sequence[CachedTrainingSample],
     batch_size: int,
     *,
-    rng: random.Random,
-    shuffle: bool,
+    rng: random.Random | None = None,
+    shuffle: bool = False,
 ) -> Iterator[list[CachedTrainingSample]]:
+    if shuffle and rng is None:
+        raise ValueError("rng is required when shuffle=True")
     groups: dict[tuple[int, int], list[CachedTrainingSample]] = defaultdict(list)
     for sample in samples:
         hw = (int(sample.features.shape[1]), int(sample.features.shape[2]))
@@ -259,12 +252,12 @@ def _iter_shape_grouped_batches(
     batches: list[list[CachedTrainingSample]] = []
     for group_items in groups.values():
         items = list(group_items)
-        if shuffle:
+        if shuffle and rng is not None:
             rng.shuffle(items)
         for start in range(0, len(items), batch_size):
             batches.append(items[start : start + batch_size])
 
-    if shuffle:
+    if shuffle and rng is not None:
         rng.shuffle(batches)
     yield from batches
 
@@ -376,6 +369,117 @@ def _validate_training_inputs(
     return frames_root, dataset
 
 
+def _collate_batch(
+    batch: Sequence[CachedTrainingSample],
+    device: torch.device,
+) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+    feats = torch.stack([s.features for s in batch], dim=0).to(device)
+    mask_t = torch.stack([s.mask_target for s in batch], dim=0).to(device)
+    kp_t = torch.stack([s.keypoint_target for s in batch], dim=0).to(device)
+    valid_t = torch.stack([s.keypoint_valid for s in batch], dim=0).to(device)
+    return feats, mask_t, kp_t, valid_t
+
+
+def _run_train_epoch(
+    heads: SealHeads,
+    samples: Sequence[CachedTrainingSample],
+    optimizer: torch.optim.Optimizer,
+    config: TrainConfig,
+    *,
+    device: torch.device,
+    rng: random.Random,
+    epoch: int,
+) -> dict[str, float]:
+    heads.train()
+    total_sum = 0.0
+    mask_sum = 0.0
+    kp_sum = 0.0
+    sample_count = 0
+
+    for batch in _iter_shape_grouped_batches(
+        samples, config.batch_size, rng=rng, shuffle=True
+    ):
+        feats, mask_t, kp_t, valid_t = _collate_batch(batch, device)
+        outputs = heads(feats)
+        loss, mask_loss, kp_loss = compute_joint_loss(
+            outputs.mask_logits,
+            outputs.keypoint_logits,
+            mask_t,
+            kp_t,
+            valid_t,
+            config,
+        )
+        if not torch.isfinite(loss):
+            raise RuntimeError(f"Non-finite training loss encountered at epoch {epoch}")
+
+        optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(heads.parameters(), max_norm=5.0)
+        optimizer.step()
+
+        bsz = len(batch)
+        total_sum += float(loss.item()) * bsz
+        mask_sum += float(mask_loss.item()) * bsz
+        kp_sum += float(kp_loss.item()) * bsz
+        sample_count += bsz
+
+    denom = max(sample_count, 1)
+    return {
+        "epoch": float(epoch),
+        "train_loss": total_sum / denom,
+        "train_mask_loss": mask_sum / denom,
+        "train_kp_loss": kp_sum / denom,
+    }
+
+
+def _run_val_epoch(
+    heads: SealHeads,
+    samples: Sequence[CachedTrainingSample],
+    config: TrainConfig,
+    *,
+    device: torch.device,
+    epoch: int,
+) -> dict[str, float]:
+    heads.eval()
+    total_sum = 0.0
+    mask_sum = 0.0
+    kp_sum = 0.0
+    iou_sum = 0.0
+    sample_count = 0
+
+    with torch.no_grad():
+        for batch in _iter_shape_grouped_batches(samples, config.batch_size):
+            feats, mask_t, kp_t, valid_t = _collate_batch(batch, device)
+            outputs = heads(feats)
+            loss, mask_loss, kp_loss = compute_joint_loss(
+                outputs.mask_logits,
+                outputs.keypoint_logits,
+                mask_t,
+                kp_t,
+                valid_t,
+                config,
+            )
+            if not torch.isfinite(loss):
+                raise RuntimeError(
+                    f"Non-finite validation loss encountered at epoch {epoch}"
+                )
+
+            bsz = len(batch)
+            total_sum += float(loss.item()) * bsz
+            mask_sum += float(mask_loss.item()) * bsz
+            kp_sum += float(kp_loss.item()) * bsz
+            iou_sum += _batch_mask_iou(outputs.mask_probs, mask_t) * bsz
+            sample_count += bsz
+
+    denom = max(sample_count, 1)
+    return {
+        "val_loss": total_sum / denom,
+        "val_mask_loss": mask_sum / denom,
+        "val_kp_loss": kp_sum / denom,
+        "val_mask_iou": iou_sum / denom,
+    }
+
+
 def train_heads(
     *,
     frames_dir: Path | str,
@@ -450,94 +554,27 @@ def train_heads(
     history: list[dict[str, float]] = []
 
     for epoch in range(1, t_cfg.epochs + 1):
-        heads.train()
-        train_total_sum = 0.0
-        train_mask_sum = 0.0
-        train_kp_sum = 0.0
-        train_count = 0
-
-        for batch in _iter_shape_grouped_batches(
-            train_samples, t_cfg.batch_size, rng=rng, shuffle=True
-        ):
-            feats = torch.stack([s.features for s in batch], dim=0).to(device)
-            mask_t = torch.stack([s.mask_target for s in batch], dim=0).to(device)
-            kp_t = torch.stack([s.keypoint_target for s in batch], dim=0).to(device)
-            valid_t = torch.stack([s.keypoint_valid for s in batch], dim=0).to(device)
-
-            outputs = heads(feats)
-            loss, mask_loss, kp_loss = compute_joint_loss(
-                outputs.mask_logits,
-                outputs.keypoint_logits,
-                mask_t,
-                kp_t,
-                valid_t,
-                t_cfg,
-            )
-            if not torch.isfinite(loss):
-                raise RuntimeError(f"Non-finite training loss encountered at epoch {epoch}")
-
-            optimizer.zero_grad(set_to_none=True)
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(heads.parameters(), max_norm=5.0)
-            optimizer.step()
-
-            bsz = len(batch)
-            train_total_sum += float(loss.item()) * bsz
-            train_mask_sum += float(mask_loss.item()) * bsz
-            train_kp_sum += float(kp_loss.item()) * bsz
-            train_count += bsz
-
+        metrics = _run_train_epoch(
+            heads,
+            train_samples,
+            optimizer,
+            t_cfg,
+            device=device,
+            rng=rng,
+            epoch=epoch,
+        )
         scheduler.step()
 
-        metrics: dict[str, float] = {
-            "epoch": float(epoch),
-            "train_loss": train_total_sum / max(train_count, 1),
-            "train_mask_loss": train_mask_sum / max(train_count, 1),
-            "train_kp_loss": train_kp_sum / max(train_count, 1),
-        }
-
         if val_samples:
-            heads.eval()
-            val_total_sum = 0.0
-            val_mask_sum = 0.0
-            val_kp_sum = 0.0
-            val_iou_sum = 0.0
-            val_count = 0
-
-            with torch.no_grad():
-                for batch in _iter_shape_grouped_batches(
-                    val_samples, t_cfg.batch_size, rng=rng, shuffle=False
-                ):
-                    feats = torch.stack([s.features for s in batch], dim=0).to(device)
-                    mask_t = torch.stack([s.mask_target for s in batch], dim=0).to(device)
-                    kp_t = torch.stack([s.keypoint_target for s in batch], dim=0).to(device)
-                    valid_t = torch.stack([s.keypoint_valid for s in batch], dim=0).to(device)
-
-                    outputs = heads(feats)
-                    loss, mask_loss, kp_loss = compute_joint_loss(
-                        outputs.mask_logits,
-                        outputs.keypoint_logits,
-                        mask_t,
-                        kp_t,
-                        valid_t,
-                        t_cfg,
-                    )
-                    if not torch.isfinite(loss):
-                        raise RuntimeError(
-                            f"Non-finite validation loss encountered at epoch {epoch}"
-                        )
-
-                    bsz = len(batch)
-                    val_total_sum += float(loss.item()) * bsz
-                    val_mask_sum += float(mask_loss.item()) * bsz
-                    val_kp_sum += float(kp_loss.item()) * bsz
-                    val_iou_sum += _batch_mask_iou(outputs.mask_probs, mask_t) * bsz
-                    val_count += bsz
-
-            metrics["val_loss"] = val_total_sum / max(val_count, 1)
-            metrics["val_mask_loss"] = val_mask_sum / max(val_count, 1)
-            metrics["val_kp_loss"] = val_kp_sum / max(val_count, 1)
-            metrics["val_mask_iou"] = val_iou_sum / max(val_count, 1)
+            metrics.update(
+                _run_val_epoch(
+                    heads,
+                    val_samples,
+                    t_cfg,
+                    device=device,
+                    epoch=epoch,
+                )
+            )
             monitor_loss = metrics["val_loss"]
         else:
             monitor_loss = metrics["train_loss"]
