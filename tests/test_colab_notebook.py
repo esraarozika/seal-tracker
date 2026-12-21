@@ -236,7 +236,7 @@ def test_colab_clone_cell_authenticates_private_repo_via_git_env_without_leaking
         "git",
         "clone",
         "https://github.com/esraarozika/seal-tracker.git",
-        "/content/seal-tracker",
+        str(Path("/content/seal-tracker")),
     ]
     assert git_kwargs.get("check") is True
 
@@ -293,7 +293,7 @@ def test_colab_clone_cell_pulls_existing_repo_with_gh_token_and_cleans_up_on_err
 
     assert len(recorded_calls) == 1
     git_cmd, git_kwargs = recorded_calls[0]
-    assert git_cmd == ["git", "-C", "/content/seal-tracker", "pull", "--ff-only"]
+    assert git_cmd == ["git", "-C", str(Path("/content/seal-tracker")), "pull", "--ff-only"]
     assert git_kwargs["env"]["GIT_CONFIG_VALUE_0"] == f"Authorization: Basic {expected_b64}"
     assert token not in " ".join(exc_info.value.cmd)
     assert expected_b64 not in " ".join(exc_info.value.cmd)
