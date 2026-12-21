@@ -32,6 +32,27 @@ def _conv_norm_act(in_ch: int, out_ch: int, kernel_size: int = 3) -> nn.Sequenti
     )
 
 
+def _build_feature_projection(in_channels: int, config: HeadConfig) -> nn.Sequential:
+    return nn.Sequential(
+        nn.Conv2d(in_channels, config.proj_dim, kernel_size=1, bias=False),
+        nn.GroupNorm(_choose_num_groups(config.proj_dim), config.proj_dim),
+        nn.GELU(),
+        nn.Dropout2d(p=config.dropout) if config.dropout > 0.0 else nn.Identity(),
+    )
+
+
+def _validate_patch_features(patch_features: Tensor, in_channels: int) -> None:
+    if patch_features.ndim != 4:
+        raise ValueError(
+            "Expected 4D patch_features (B, C, H_p, W_p), "
+            f"got shape {tuple(patch_features.shape)}"
+        )
+    if patch_features.shape[1] != in_channels:
+        raise ValueError(
+            f"Expected {in_channels} channels, got {patch_features.shape[1]}"
+        )
+
+
 class _SpatialDecoder(nn.Module):
     """Lightweight progressive bilinear upsampling decoder with zero checkerboard artifacts."""
 
@@ -45,23 +66,19 @@ class _SpatialDecoder(nn.Module):
         super().__init__()
         self.upsample_factor = upsample_factor
 
-        num_halvings = 0
+        num_doublings = 0
         scale = 1
         while scale * 2 <= upsample_factor:
             scale *= 2
-            num_halvings += 1
+            num_doublings += 1
 
-        self.num_doublings = num_halvings
+        self.num_doublings = num_doublings
         self.refine_blocks = nn.ModuleList()
 
         cur_ch = in_channels
-        if num_halvings == 0:
+        for _ in range(max(1, num_doublings)):
             self.refine_blocks.append(_conv_norm_act(cur_ch, hidden_dim, kernel_size=3))
             cur_ch = hidden_dim
-        else:
-            for _ in range(num_halvings):
-                self.refine_blocks.append(_conv_norm_act(cur_ch, hidden_dim, kernel_size=3))
-                cur_ch = hidden_dim
 
         self.needs_final_resize = scale != upsample_factor
         self.final_refine = (
@@ -97,12 +114,7 @@ class MaskHead(nn.Module):
         self.in_channels = in_channels
         self.config = config if config is not None else HeadConfig()
 
-        self.proj = nn.Sequential(
-            nn.Conv2d(in_channels, self.config.proj_dim, kernel_size=1, bias=False),
-            nn.GroupNorm(_choose_num_groups(self.config.proj_dim), self.config.proj_dim),
-            nn.GELU(),
-            nn.Dropout2d(p=self.config.dropout) if self.config.dropout > 0.0 else nn.Identity(),
-        )
+        self.proj = _build_feature_projection(in_channels, self.config)
         self.decoder = _SpatialDecoder(
             in_channels=self.config.proj_dim,
             hidden_dim=self.config.hidden_dim,
@@ -111,15 +123,7 @@ class MaskHead(nn.Module):
         )
 
     def forward(self, patch_features: Tensor) -> Tensor:
-        if patch_features.ndim != 4:
-            raise ValueError(
-                "Expected 4D patch_features (B, C, H_p, W_p), "
-                f"got shape {tuple(patch_features.shape)}"
-            )
-        if patch_features.shape[1] != self.in_channels:
-            raise ValueError(
-                f"Expected {self.in_channels} channels, got {patch_features.shape[1]}"
-            )
+        _validate_patch_features(patch_features, self.in_channels)
         x = patch_features.to(dtype=torch.float32)
         _, _, hp, wp = x.shape
         target_hw = (hp * self.config.upsample_factor, wp * self.config.upsample_factor)
@@ -136,12 +140,7 @@ class KeypointHead(nn.Module):
         self.in_channels = in_channels
         self.config = config if config is not None else HeadConfig()
 
-        self.proj = nn.Sequential(
-            nn.Conv2d(in_channels, self.config.proj_dim, kernel_size=1, bias=False),
-            nn.GroupNorm(_choose_num_groups(self.config.proj_dim), self.config.proj_dim),
-            nn.GELU(),
-            nn.Dropout2d(p=self.config.dropout) if self.config.dropout > 0.0 else nn.Identity(),
-        )
+        self.proj = _build_feature_projection(in_channels, self.config)
         self.decoder = _SpatialDecoder(
             in_channels=self.config.proj_dim + 1,
             hidden_dim=self.config.hidden_dim,
@@ -150,11 +149,7 @@ class KeypointHead(nn.Module):
         )
 
     def forward(self, patch_features: Tensor, mask_probs: Tensor) -> Tensor:
-        if patch_features.ndim != 4:
-            raise ValueError(
-                "Expected 4D patch_features (B, C, H_p, W_p), "
-                f"got shape {tuple(patch_features.shape)}"
-            )
+        _validate_patch_features(patch_features, self.in_channels)
         if mask_probs.ndim != 4 or mask_probs.shape[1] != 1:
             raise ValueError(
                 f"Expected 4D mask_probs (B, 1, H_m, W_m), got shape {tuple(mask_probs.shape)}"
@@ -163,10 +158,6 @@ class KeypointHead(nn.Module):
             raise ValueError(
                 f"Batch size mismatch: features={patch_features.shape[0]}, "
                 f"mask_probs={mask_probs.shape[0]}"
-            )
-        if patch_features.shape[1] != self.in_channels:
-            raise ValueError(
-                f"Expected {self.in_channels} channels, got {patch_features.shape[1]}"
             )
 
         x = patch_features.to(dtype=torch.float32)
@@ -231,9 +222,6 @@ def save_checkpoint(
     extra: dict[str, Any] | None = None,
 ) -> None:
     """Atomically save only the lightweight head weights and metadata (never DINOv3 weights)."""
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-
     backbone_cfg = backbone_config if backbone_config is not None else BackboneConfig()
     cpu_state = {k: v.detach().cpu() for k, v in heads.state_dict().items()}
     payload: dict[str, Any] = {
@@ -246,7 +234,7 @@ def save_checkpoint(
         "state_dict": cpu_state,
     }
 
-    atomic_write_path(target, lambda tmp_path: torch.save(payload, tmp_path))
+    atomic_write_path(path, lambda tmp_path: torch.save(payload, tmp_path))
 
 
 def load_checkpoint(
@@ -294,12 +282,13 @@ def load_checkpoint(
         raise ValueError(f"Invalid checkpoint state_dict in {source}: {exc}") from exc
     heads.to(device=map_location)
 
+    default_backbone = BackboneConfig()
     metadata: dict[str, Any] = {
         "checkpoint_version": payload["checkpoint_version"],
         "in_channels": in_channels,
-        "backbone_model_id": payload.get("backbone_model_id", BackboneConfig().model_id),
+        "backbone_model_id": payload.get("backbone_model_id", default_backbone.model_id),
         "backbone_max_long_side": payload.get(
-            "backbone_max_long_side", BackboneConfig().max_long_side
+            "backbone_max_long_side", default_backbone.max_long_side
         ),
         "extra": payload.get("extra", {}),
     }
