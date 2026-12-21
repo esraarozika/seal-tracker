@@ -149,7 +149,7 @@ def test_colab_notebook_predicts_single_video_first_and_gates_full_batch() -> No
         if '"seal_tracker.cli"' in src and '"predict"' in src
     ]
     assert len(predict_cells) == 2, (
-        "Expected one default single-video predict cell and one opt-in full-batch predict cell"
+        "Expected one single-video predict cell and one full-batch predict cell"
     )
 
     single_idx, single_src = predict_cells[0]
@@ -172,8 +172,8 @@ def test_colab_notebook_predicts_single_video_first_and_gates_full_batch() -> No
     assert "SAMPLE_VIDEO_PATH" in single_src
     assert "--exclude" not in single_src
 
-    # Full 24-video batch is explicitly disabled by default so 'Run all' only runs 1 video
-    assert "RUN_ALL_HELD_OUT = False" in batch_src
+    # Full 24-video batch is enabled by default while keeping the RUN_ALL_HELD_OUT toggle
+    assert "RUN_ALL_HELD_OUT = True" in batch_src
     assert '"--exclude"' in batch_src
     for excluded in ("00272 gerade.mp4", "DJI_0059.MP4", "DJI_0997.MP4"):
         assert excluded in batch_src
