@@ -409,7 +409,11 @@ def test_from_pretrained_preserves_float32_rope_buffers_when_loading_bfloat16(
         )
 
     assert backbone.model.embeddings.patch_embeddings.weight.dtype == torch.bfloat16
-    assert backbone.model.rope_embeddings.inv_freq.dtype == torch.float32
+    inv_freq_buffers = [
+        buf for name, buf in backbone.model.named_buffers() if name.split(".")[-1] == "inv_freq"
+    ]
+    assert inv_freq_buffers, "Expected at least one RoPE inv_freq buffer on DINOv3ViTModel"
+    assert all(buf.dtype == torch.float32 for buf in inv_freq_buffers)
     assert all(not p.requires_grad for p in backbone.parameters())
 
     frame = np.full((32, 64, 3), 120, dtype=np.uint8)
