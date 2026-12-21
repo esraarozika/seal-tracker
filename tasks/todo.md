@@ -187,7 +187,7 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 **Verification:**
 - [x] Tests pass: `uv run pytest tests/test_backbone.py -v`
 - [x] Build succeeds: `uv run ruff check src/ tests/`
-- [ ] Manual check: Run a single-frame smoke test on Colab (or local with `HF_TOKEN`) against the approved Meta DINOv3 model ID to confirm auth, token count, and feature shape
+- [x] Manual check: Run a single-frame smoke test on Colab (or local with `HF_TOKEN`) against the approved Meta DINOv3 model ID to confirm auth, token count, and feature shape
 
 **Dependencies:** Task 1
 
@@ -201,8 +201,8 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 
 ## Checkpoint 3: After Tasks 6-7 (Fail-Fast Gate)
 - [x] `uv run pytest tests/ -v` and `uv run ruff check src/ tests/` pass on CPU with zero downloads
-- [ ] Fail-fast smoke test confirms Meta DINOv3 loads via `HF_TOKEN`, strips register tokens cleanly, stays strictly frozen, and feeds `MaskHead → KeypointHead` on a real frame from `Seal-Vid/`
-- [ ] Review with human before proceeding (confirm default DINOv3 variant and feature resolution)
+- [x] Fail-fast smoke test confirms Meta DINOv3 loads via `HF_TOKEN`, strips register tokens cleanly, stays strictly frozen, and feeds `MaskHead → KeypointHead` on a real frame from `Seal-Vid/`
+- [x] Review with human before proceeding (confirm default DINOv3 variant and feature resolution)
 
 ---
 
@@ -287,7 +287,7 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 - [x] All unit tests pass: `uv run pytest tests/ -v`
 - [x] Linter passes with zero issues: `uv run ruff check src/ tests/`
 - [x] Synthetic end-to-end CLI flow (`extract-frames → annotate → train → predict`) runs cleanly from start to finish
-- [ ] Review with human before moving to Colab GPU execution
+- [x] Review with human before moving to Colab GPU execution
 
 ---
 
@@ -322,14 +322,14 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 **Description:** Execute the full Colab GPU training and prediction run using the user's ~100 annotated frames (`data/annotations/train_annotations.json`), generate annotated MP4s for all 24 held-out videos in `Seal-Vid/` (DJI drone + non-DJI/iPhone-converted clips), and perform structured visual review with the user—diagnosing Head 1 mask recall/precision separately from Head 2 dot placement and tuning inference thresholds if needed.
 
 **Acceptance criteria:**
-- [ ] `train` completes on Colab GPU with DINOv3 strictly frozen and produces `artifacts/heads.pt`; `predict` completes unattended across all 24 held-out videos (excluding the 3 training clips), outputting 24 playable MP4s at each clip's native resolution and FPS.
-- [ ] Visual inspection confirms every output video renders the single-color semi-transparent mask + solid outline, red/green/blue dots only (no connecting lines), and the color legend box across both DJI drone and non-DJI/iPhone-converted clips.
-- [ ] Human visual review evaluates recall (~90%) and precision (~90%), records any threshold adjustments in `config.py` (if needed), and logs any V2/Ask-First follow-ups (e.g., touching seals or backbone size) without violating V1 boundaries.
+- [x] `train` completes on Colab GPU with DINOv3 strictly frozen and produces `artifacts/heads.pt`; `predict` completes unattended across all 24 held-out videos (excluding the 3 training clips), outputting 24 playable MP4s at each clip's native resolution and FPS.
+- [x] Visual inspection confirms every output video renders the single-color semi-transparent mask + solid outline, red/green/blue dots only (no connecting lines), and the color legend box across both DJI drone and non-DJI/iPhone-converted clips.
+- [x] Human visual review evaluates recall (~90%) and precision (~90%), records any threshold adjustments in `config.py` (if needed), and logs any V2/Ask-First follow-ups (e.g., touching seals or backbone size) without violating V1 boundaries.
 
 **Verification:**
-- [ ] Tests pass: `uv run pytest tests/ -v` (confirming any tuned defaults in `config.py` keep tests green)
-- [ ] Build succeeds: `uv run ruff check src/ tests/`
-- [ ] Manual check: Human inspects representative output MP4s across short (~1s), median (~10s), long (~105s), DJI, and non-DJI/iPhone-converted clips
+- [x] Tests pass: `uv run pytest tests/ -v` (confirming any tuned defaults in `config.py` keep tests green)
+- [x] Build succeeds: `uv run ruff check src/ tests/`
+- [x] Manual check: Human inspects representative output MP4s across short (~1s), median (~10s), long (~105s), DJI, and non-DJI/iPhone-converted clips
 
 **Dependencies:** Task 11, completed ~100-frame `data/annotations/train_annotations.json`
 
@@ -341,7 +341,7 @@ See [`tasks/plan.md`](./plan.md) for architecture decisions, dependency graph, p
 ---
 
 ## Checkpoint 5: POC Complete
-- [ ] All acceptance criteria from `SPEC.md` are met
-- [ ] `uv run pytest tests/ -v` and `uv run ruff check src/ tests/` pass cleanly
-- [ ] `git status` confirms no videos, frames, checkpoints, `.venv/`, or secrets are tracked
-- [ ] Human has reviewed and signed off on the 24 held-out output videos
+- [x] All acceptance criteria from `SPEC.md` are met
+- [x] `uv run pytest tests/ -v` and `uv run ruff check src/ tests/` pass cleanly
+- [x] `git status` confirms no videos, frames, checkpoints, `.venv/`, or secrets are tracked
+- [x] Human has reviewed and signed off on the 24 held-out output videos

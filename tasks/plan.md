@@ -72,7 +72,7 @@ Detailed task specifications (acceptance criteria, verification commands, depend
 
 ### Checkpoint 3: Core Model & Backbone Verified (Fail-Fast Gate)
 - [x] All CPU unit tests (including `test_heads.py` and `test_backbone.py`) and `ruff check` pass without downloading weights
-- [ ] Colab/local `HF_TOKEN` smoke check loads Meta DINOv3, confirms `requires_grad=False`, and forwards one real frame through `MaskHead → KeypointHead`
+- [x] Colab/local `HF_TOKEN` smoke check loads Meta DINOv3, confirms `requires_grad=False`, and forwards one real frame through `MaskHead → KeypointHead`
 
 ### Phase 4: Training, Post-Processing & End-to-End Video Inference
 - [x] Task 8: Implement frozen-backbone two-head training loop
@@ -85,12 +85,12 @@ Detailed task specifications (acceptance criteria, verification commands, depend
 
 ### Phase 5: Colab GPU Execution & Visual POC Validation
 - [x] Task 11: Create thin Google Colab GPU runner notebook
-- [ ] Task 12: Validate POC on 24 held-out Colab videos
+- [x] Task 12: Validate POC on 24 held-out Colab videos
 
 ### Checkpoint 5: POC Complete
-- [ ] All 24 held-out output videos preserve native resolution/FPS and meet visual overlay specs
-- [ ] Human visual review assesses ≥90% recall and ≥90% precision bar
-- [ ] All tests, lint checks, and `.gitignore` hygiene checks pass before final commit
+- [x] All 24 held-out output videos preserve native resolution/FPS and meet visual overlay specs
+- [x] Human visual review assesses ≥90% recall and ≥90% precision bar
+- [x] All tests, lint checks, and `.gitignore` hygiene checks pass before final commit
 
 ## Parallelization Opportunities
 
