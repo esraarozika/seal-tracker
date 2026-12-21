@@ -362,7 +362,7 @@ def test_compute_joint_loss_ignores_masked_occluded_keypoint_regions() -> None:
     )
     kp_loss_b.backward()
 
-    assert float(kp_loss_a) == pytest.approx(float(kp_loss_b))
+    assert float(kp_loss_a.detach()) == pytest.approx(float(kp_loss_b.detach()))
     assert kp_logits_b.grad is not None
     assert float(kp_logits_b.grad[0, 0, 10:14, 10:14].abs().max()) == 0.0
 

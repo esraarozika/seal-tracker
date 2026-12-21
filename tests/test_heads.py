@@ -38,7 +38,8 @@ def test_seal_heads_output_shapes_and_half_precision_input_casting(
     heads = SealHeads(in_channels=in_channels, config=cfg)
 
     features_bf16 = torch.randn(2, in_channels, hp, wp, dtype=torch.bfloat16)
-    outputs = heads(features_bf16)
+    with torch.no_grad():
+        outputs = heads(features_bf16)
 
     expected_h = hp * upsample
     expected_w = wp * upsample
