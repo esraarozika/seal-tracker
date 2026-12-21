@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -236,6 +236,29 @@ class VideoPredictionSummary:
     total_detections: int
 
 
+def _iter_uniform_frame_batches(
+    video_path: Path,
+    batch_size: int,
+) -> Iterator[list[np.ndarray]]:
+    """Yield same-shape frame batches from `video_path`, rejecting mid-stream resizes."""
+    batch: list[np.ndarray] = []
+    expected_shape: tuple[int, ...] | None = None
+    for _idx, frame_bgr in iter_video_frames(video_path):
+        if expected_shape is None:
+            expected_shape = frame_bgr.shape
+        elif frame_bgr.shape != expected_shape:
+            raise RuntimeError(
+                f"Video {video_path} changed frame dimensions mid-stream from "
+                f"{expected_shape} to {frame_bgr.shape}"
+            )
+        batch.append(frame_bgr)
+        if len(batch) >= batch_size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+
+
 class SealVideoPredictor:
     """Stateless, memory-bounded frame-by-frame video predictor with zero cross-frame tracking."""
 
@@ -309,37 +332,20 @@ class SealVideoPredictor:
         def _write_video(tmp_mp4: Path) -> None:
             nonlocal width, height, frame_count, total_detections
             writer: cv2.VideoWriter | None = None
-            batch_frames: list[np.ndarray] = []
-            expected_shape: tuple[int, ...] | None = None
-
-            def _flush_batch() -> None:
-                nonlocal writer, width, height, frame_count, total_detections
-                if not batch_frames:
-                    return
-                detections_batch = self.predict_frames(batch_frames)
-                if writer is None:
-                    height, width = int(batch_frames[0].shape[0]), int(batch_frames[0].shape[1])
-                    writer = open_video_writer(tmp_mp4, width=width, height=height, fps=meta.fps)
-                for frame_bgr, dets in zip(batch_frames, detections_batch, strict=True):
-                    rendered = render_frame(frame_bgr, dets, self.render_config)
-                    writer.write(rendered)
-                    total_detections += len(dets)
-                    frame_count += 1
-                batch_frames.clear()
-
             try:
-                for _idx, frame_bgr in iter_video_frames(in_path):
-                    if expected_shape is None:
-                        expected_shape = frame_bgr.shape
-                    elif frame_bgr.shape != expected_shape:
-                        raise RuntimeError(
-                            f"Video {in_path} changed frame dimensions mid-stream from "
-                            f"{expected_shape} to {frame_bgr.shape}"
+                for batch in _iter_uniform_frame_batches(
+                    in_path, self.inference_config.batch_size
+                ):
+                    detections_batch = self.predict_frames(batch)
+                    if writer is None:
+                        height, width = int(batch[0].shape[0]), int(batch[0].shape[1])
+                        writer = open_video_writer(
+                            tmp_mp4, width=width, height=height, fps=meta.fps
                         )
-                    batch_frames.append(frame_bgr)
-                    if len(batch_frames) >= self.inference_config.batch_size:
-                        _flush_batch()
-                _flush_batch()
+                    for frame_bgr, dets in zip(batch, detections_batch, strict=True):
+                        writer.write(render_frame(frame_bgr, dets, self.render_config))
+                        total_detections += len(dets)
+                        frame_count += 1
                 if writer is None:
                     raise RuntimeError(f"Video yielded zero decodable frames: {in_path}")
             finally:
